@@ -76,18 +76,6 @@ This project is being developed and improved continuously. Additional features, 
 - Human verification and feedback system.
 - Public web deployment.
 
-## ⚠️ Important Note
-
-SENTINEL AI MAX is an experimental project and is not a certified emergency detection system.
-
-Object detection or a risk score alone cannot establish that a crime or emergency has occurred. All potential incidents require human verification. The system does not automatically dispatch emergency services.
-
-## 👩‍💻 Developer
-
-**Ritika**  
-Third Year – Information Science and Engineering  
-Atria Institute of Technology
-
 ## 📌 Disclaimer
 
 This project is developed for educational and research purposes. It is a work in progress and should not be used as a replacement for professional security or emergency response systems.
