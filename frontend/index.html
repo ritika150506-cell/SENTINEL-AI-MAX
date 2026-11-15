@@ -1,0 +1,367 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SENTINEL AI MAX</title>
+    <link rel="stylesheet" href="/style.css">
+
+    <style>
+        .risk-section {
+            margin-top: 30px;
+            padding: 25px;
+            background: rgba(15, 28, 48, 0.85);
+            border: 1px solid rgba(34, 211, 238, 0.2);
+            border-radius: 16px;
+        }
+
+        .risk-section h2 {
+            color: #e8f7ff;
+            margin-bottom: 8px;
+        }
+
+        .risk-description {
+            color: #9aafc5;
+            margin-bottom: 22px;
+        }
+
+        .risk-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(130px, 1fr));
+            gap: 15px;
+        }
+
+        .risk-card {
+            padding: 20px;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 12px;
+        }
+
+        .risk-card p {
+            color: #9aafc5;
+            font-size: 13px;
+            margin-bottom: 12px;
+        }
+
+        .risk-card h3 {
+            color: #ffffff;
+            font-size: 23px;
+        }
+
+        #riskPriority {
+            color: #22d3ee;
+        }
+
+        #riskReason {
+            color: #c3d2e2;
+            line-height: 1.6;
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(255,255,255,0.04);
+            border-radius: 10px;
+        }
+
+        .risk-note {
+            color: #91a4ba;
+            font-size: 12px;
+            margin-top: 15px;
+        }
+
+        .nav-link[href="#riskAssessment"] {
+            color: #22d3ee;
+        }
+
+        .nav-link[href="#riskAssessment"].active {
+            background: rgba(34, 211, 238, 0.13);
+            border-left: 3px solid #22d3ee;
+        }
+
+        @media (max-width: 900px) {
+            .risk-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 500px) {
+            .risk-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="app-container">
+
+    <aside class="sidebar">
+        <div class="logo">
+            <h2>SENTINEL <span>AI MAX</span></h2>
+            <p>INTELLIGENT SECURITY SYSTEM</p>
+        </div>
+
+        <nav class="sidebar-nav">
+            <a href="#dashboard" class="nav-link active">◈ Dashboard</a>
+            <a href="#liveMonitoring" class="nav-link">◉ Live Monitoring</a>
+            <a href="#aiDetection" class="nav-link">◇ AI Detection</a>
+            <a href="#objectTracking" class="nav-link">◎ Object Tracking</a>
+
+            <!-- SMART RISK ASSESSMENT SIDEBAR OPTION -->
+            <a href="#riskAssessment" class="nav-link">◇ Risk Assessment</a>
+
+            <a href="#incidentCentre" class="nav-link">▣ Incident Centre</a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <p>POWERED BY AI</p>
+            <p>SENTINEL AI MAX v1.0</p>
+        </div>
+    </aside>
+
+
+    <main class="main-content">
+
+        <header class="topbar">
+            <div>
+                <h2>Security Operations Centre</h2>
+                <p>Intelligent Multi-Agency Emergency Response System</p>
+            </div>
+
+            <div class="system-info">
+                <span id="backendStatus">CHECKING</span>
+                <span id="clock"></span>
+            </div>
+        </header>
+
+
+        <!-- DASHBOARD -->
+        <section id="dashboard" class="section">
+            <div class="welcome-section">
+                <h1>Welcome to SENTINEL AI MAX</h1>
+                <p>
+                    AI-powered surveillance, scene understanding and
+                    emergency response monitoring.
+                </p>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <p>DETECTED OBJECTS</p>
+                    <h2 id="detectionTotal">00</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>ACTIVE CAMERAS</p>
+                    <h2 id="cameraCount">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>TRACKING STATUS</p>
+                    <h2 id="trackingStatus">OFF</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>SYSTEM STATUS</p>
+                    <h2 id="dashboardStatus">ONLINE</h2>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- SMART RISK ASSESSMENT -->
+        <section id="riskAssessment" class="section risk-section">
+
+            <h2>◇ Smart Risk Assessment</h2>
+
+            <p class="risk-description">
+                AI-assisted review of validated emergency event signals.
+            </p>
+
+            <div class="risk-grid">
+
+                <div class="risk-card">
+                    <p>REVIEW PRIORITY</p>
+                    <h3 id="riskPriority">LOW</h3>
+                </div>
+
+                <div class="risk-card">
+                    <p>RISK SCORE</p>
+                    <h3 id="riskScore">0 / 100</h3>
+                </div>
+
+                <div class="risk-card">
+                    <p>DETECTED OBJECTS</p>
+                    <h3 id="riskObjectCount">0</h3>
+                </div>
+
+                <div class="risk-card">
+                    <p>HUMAN REVIEW</p>
+                    <h3 id="riskReviewStatus">NOT REQUIRED</h3>
+                </div>
+
+            </div>
+
+            <div id="riskReason">
+                No validated emergency event signal received.
+                Ordinary object detections are not evidence of danger.
+            </div>
+
+            <p class="risk-note">
+                This is a provisional review priority, not proof of an
+                emergency. Human verification is required before action.
+                Automatic emergency dispatch is disabled.
+            </p>
+
+        </section>
+
+
+        <!-- LIVE MONITORING -->
+        <section id="liveMonitoring" class="section">
+
+            <div class="section-heading">
+                <h2>Live Camera Monitoring</h2>
+                <p>Real-time webcam monitoring and object analysis.</p>
+            </div>
+
+            <div class="camera-container">
+
+                <div class="camera-screen">
+
+                    <video id="webcam" autoplay playsinline muted></video>
+
+                    <canvas id="trackingOverlay"></canvas>
+
+                    <div id="cameraPlaceholder">
+                        <h3>CAMERA OFFLINE</h3>
+                        <p>Start your webcam to begin monitoring.</p>
+                    </div>
+
+                    <div id="liveIndicator" hidden>
+                        LIVE
+                    </div>
+
+                </div>
+
+                <div class="camera-controls">
+
+                    <button id="startCamera">Start Camera</button>
+                    <button id="stopCamera" disabled>Stop Camera</button>
+                    <button id="analyseCamera" disabled>Analyse Frame</button>
+                    <button id="startTracking" disabled>Start Tracking</button>
+                    <button id="stopTracking" disabled>Stop Tracking</button>
+
+                </div>
+
+                <p id="cameraMessage">
+                    Camera is waiting to connect.
+                </p>
+
+                <div id="cameraResults" hidden>
+                    <h3 id="cameraObjectCount">Currently detected objects: 0</h3>
+                    <div id="cameraObjectList"></div>
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- AI IMAGE DETECTION -->
+        <section id="aiDetection" class="section">
+
+            <div class="section-heading">
+                <h2>AI Image Detection</h2>
+                <p>YOLO26 object detection system.</p>
+            </div>
+
+            <div class="upload-container">
+
+                <h3>Upload an Image</h3>
+
+                <p>Select a JPG, PNG or WEBP image for object detection.</p>
+
+                <input
+                    type="file"
+                    id="imageInput"
+                    accept="image/png,image/jpeg,image/webp"
+                >
+
+                <button id="detectButton">Analyse Image</button>
+
+                <p id="uploadMessage"></p>
+
+                <div id="imageResults" hidden>
+
+                    <h3>Detection Output</h3>
+
+                    <img
+                        id="resultImage"
+                        alt="AI detection result"
+                        style="max-width:100%;"
+                    >
+
+                    <p id="imageObjectCount"></p>
+
+                    <div id="imageObjectList"></div>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- OBJECT TRACKING -->
+        <section id="objectTracking" class="section">
+
+            <div class="section-heading">
+                <h2>Object Tracking</h2>
+                <p>Track detected objects across consecutive camera frames.</p>
+            </div>
+
+            <div class="tracking-info">
+                <h3>Tracking Information</h3>
+                <p>
+                    Tracking uses object IDs to maintain continuity
+                    between frames.
+                </p>
+                <p>Current tracking status: <strong id="trackingStatusText">OFF</strong></p>
+            </div>
+
+        </section>
+
+
+        <!-- INCIDENT CENTRE -->
+        <section id="incidentCentre" class="section">
+
+            <div class="section-heading">
+                <h2>Incident Centre</h2>
+                <p>Emergency event review and operator verification.</p>
+            </div>
+
+            <div class="incident-container">
+                <h3>No confirmed incidents</h3>
+                <p>
+                    Validated emergency signals will require human review
+                    before any response action.
+                </p>
+            </div>
+
+        </section>
+
+
+        <footer class="footer">
+            <p>SENTINEL AI MAX | Intelligent Emergency Response System</p>
+            <p>Human verification required. No automatic dispatch.</p>
+        </footer>
+
+    </main>
+
+</div>
+
+<script src="/script.js?v=2"></script>
+
+</body>
+</html>
