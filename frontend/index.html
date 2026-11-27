@@ -6,90 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SENTINEL AI MAX</title>
     <link rel="stylesheet" href="/style.css">
-
-    <style>
-        .risk-section {
-            margin-top: 30px;
-            padding: 25px;
-            background: rgba(15, 28, 48, 0.85);
-            border: 1px solid rgba(34, 211, 238, 0.2);
-            border-radius: 16px;
-        }
-
-        .risk-section h2 {
-            color: #e8f7ff;
-            margin-bottom: 8px;
-        }
-
-        .risk-description {
-            color: #9aafc5;
-            margin-bottom: 22px;
-        }
-
-        .risk-grid {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(130px, 1fr));
-            gap: 15px;
-        }
-
-        .risk-card {
-            padding: 20px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.08);
-            border-radius: 12px;
-        }
-
-        .risk-card p {
-            color: #9aafc5;
-            font-size: 13px;
-            margin-bottom: 12px;
-        }
-
-        .risk-card h3 {
-            color: #ffffff;
-            font-size: 23px;
-        }
-
-        #riskPriority {
-            color: #22d3ee;
-        }
-
-        #riskReason {
-            color: #c3d2e2;
-            line-height: 1.6;
-            margin-top: 20px;
-            padding: 15px;
-            background: rgba(255,255,255,0.04);
-            border-radius: 10px;
-        }
-
-        .risk-note {
-            color: #91a4ba;
-            font-size: 12px;
-            margin-top: 15px;
-        }
-
-        .nav-link[href="#riskAssessment"] {
-            color: #22d3ee;
-        }
-
-        .nav-link[href="#riskAssessment"].active {
-            background: rgba(34, 211, 238, 0.13);
-            border-left: 3px solid #22d3ee;
-        }
-
-        @media (max-width: 900px) {
-            .risk-grid {
-                grid-template-columns: repeat(2, 1fr);
-            }
-        }
-
-        @media (max-width: 500px) {
-            .risk-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-    </style>
 </head>
 
 <body>
@@ -97,6 +13,7 @@
 <div class="app-container">
 
     <aside class="sidebar">
+
         <div class="logo">
             <h2>SENTINEL <span>AI MAX</span></h2>
             <p>INTELLIGENT SECURITY SYSTEM</p>
@@ -107,19 +24,21 @@
             <a href="#liveMonitoring" class="nav-link">◉ Live Monitoring</a>
             <a href="#aiDetection" class="nav-link">◇ AI Detection</a>
             <a href="#objectTracking" class="nav-link">◎ Object Tracking</a>
-
-            <!-- SMART RISK ASSESSMENT SIDEBAR OPTION -->
             <a href="#riskAssessment" class="nav-link">◇ Risk Assessment</a>
-
             <a href="#incidentCentre" class="nav-link">▣ Incident Centre</a>
+            <a href="#alertRanking" class="nav-link">⚡ Alert Ranking</a>
+            <a href="#retrospective" class="nav-link">◷ Retrospective</a>
+            <a href="#feedbackLearning" class="nav-link">✧ Feedback Learning</a>
+            <a href="#evidenceReports" class="nav-link">▤ Evidence Reports</a>
+            <a href="#responseWorkflow" class="nav-link">⬡ Response Workflow</a>
         </nav>
 
         <div class="sidebar-footer">
             <p>POWERED BY AI</p>
             <p>SENTINEL AI MAX v1.0</p>
         </div>
-    </aside>
 
+    </aside>
 
     <main class="main-content">
 
@@ -135,9 +54,10 @@
             </div>
         </header>
 
-
         <!-- DASHBOARD -->
+
         <section id="dashboard" class="section">
+
             <div class="welcome-section">
                 <h1>Welcome to SENTINEL AI MAX</h1>
                 <p>
@@ -147,6 +67,7 @@
             </div>
 
             <div class="stats-grid">
+
                 <div class="stat-card">
                     <p>DETECTED OBJECTS</p>
                     <h2 id="detectionTotal">00</h2>
@@ -166,11 +87,13 @@
                     <p>SYSTEM STATUS</p>
                     <h2 id="dashboardStatus">ONLINE</h2>
                 </div>
+
             </div>
+
         </section>
 
+        <!-- RISK ASSESSMENT -->
 
-        <!-- SMART RISK ASSESSMENT -->
         <section id="riskAssessment" class="section risk-section">
 
             <h2>◇ Smart Risk Assessment</h2>
@@ -216,8 +139,8 @@
 
         </section>
 
-
         <!-- LIVE MONITORING -->
+
         <section id="liveMonitoring" class="section">
 
             <div class="section-heading">
@@ -238,25 +161,19 @@
                         <p>Start your webcam to begin monitoring.</p>
                     </div>
 
-                    <div id="liveIndicator" hidden>
-                        LIVE
-                    </div>
+                    <div id="liveIndicator" hidden>LIVE</div>
 
                 </div>
 
                 <div class="camera-controls">
-
                     <button id="startCamera">Start Camera</button>
                     <button id="stopCamera" disabled>Stop Camera</button>
                     <button id="analyseCamera" disabled>Analyse Frame</button>
                     <button id="startTracking" disabled>Start Tracking</button>
                     <button id="stopTracking" disabled>Stop Tracking</button>
-
                 </div>
 
-                <p id="cameraMessage">
-                    Camera is waiting to connect.
-                </p>
+                <p id="cameraMessage">Camera is waiting to connect.</p>
 
                 <div id="cameraResults" hidden>
                     <h3 id="cameraObjectCount">Currently detected objects: 0</h3>
@@ -267,8 +184,8 @@
 
         </section>
 
-
         <!-- AI IMAGE DETECTION -->
+
         <section id="aiDetection" class="section">
 
             <div class="section-heading">
@@ -279,7 +196,6 @@
             <div class="upload-container">
 
                 <h3>Upload an Image</h3>
-
                 <p>Select a JPG, PNG or WEBP image for object detection.</p>
 
                 <input
@@ -293,27 +209,20 @@
                 <p id="uploadMessage"></p>
 
                 <div id="imageResults" hidden>
-
                     <h3>Detection Output</h3>
 
-                    <img
-                        id="resultImage"
-                        alt="AI detection result"
-                        style="max-width:100%;"
-                    >
+                    <img id="resultImage" alt="AI detection result">
 
                     <p id="imageObjectCount"></p>
-
                     <div id="imageObjectList"></div>
-
                 </div>
 
             </div>
 
         </section>
 
-
         <!-- OBJECT TRACKING -->
+
         <section id="objectTracking" class="section">
 
             <div class="section-heading">
@@ -323,34 +232,326 @@
 
             <div class="tracking-info">
                 <h3>Tracking Information</h3>
+
                 <p>
                     Tracking uses object IDs to maintain continuity
                     between frames.
                 </p>
-                <p>Current tracking status: <strong id="trackingStatusText">OFF</strong></p>
-            </div>
 
-        </section>
-
-
-        <!-- INCIDENT CENTRE -->
-        <section id="incidentCentre" class="section">
-
-            <div class="section-heading">
-                <h2>Incident Centre</h2>
-                <p>Emergency event review and operator verification.</p>
-            </div>
-
-            <div class="incident-container">
-                <h3>No confirmed incidents</h3>
                 <p>
-                    Validated emergency signals will require human review
-                    before any response action.
+                    Current tracking status:
+                    <strong id="trackingStatusText">OFF</strong>
                 </p>
             </div>
 
         </section>
 
+        <!-- INCIDENT MANAGEMENT -->
+
+        <section id="incidentCentre" class="section">
+
+            <div class="section-heading">
+                <h2>Incident Management Centre</h2>
+                <p>AI-generated event alerts and human verification.</p>
+            </div>
+
+            <div class="incident-stats">
+
+                <div class="incident-stat">
+                    <p>TOTAL ALERTS</p>
+                    <h2 id="incidentTotal">0</h2>
+                </div>
+
+                <div class="incident-stat">
+                    <p>PENDING REVIEW</p>
+                    <h2 id="incidentPending">0</h2>
+                </div>
+
+                <div class="incident-stat">
+                    <p>VERIFIED</p>
+                    <h2 id="incidentVerified">0</h2>
+                </div>
+
+            </div>
+
+            <div class="incident-container">
+
+                <div class="incident-header">
+                    <h3>Incident Alerts</h3>
+                    <button id="clearIncidents">Clear Alerts</button>
+                </div>
+
+                <div id="incidentList">
+                    <p id="noIncidents">
+                        No alerts available. New review alerts will appear here.
+                    </p>
+                </div>
+
+            </div>
+
+            <p class="incident-note">
+                Alerts require human verification. Object detection alone
+                does not confirm an incident. No automatic dispatch is enabled.
+            </p>
+
+        </section>
+
+        <!-- SMART ALERT RANKING -->
+
+        <section id="alertRanking" class="section">
+
+            <div class="section-heading">
+                <h2>⚡ Smart Alert Ranking</h2>
+                <p>Prioritise alerts for human review using event signals and risk information.</p>
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Alert Priority Analysis</h3>
+
+                <div class="module-grid">
+
+                    <div class="module-card">
+                        <label for="rankingEventType">Event Type</label>
+                        <select id="rankingEventType">
+                            <option value="unknown">Unknown</option>
+                            <option value="theft">Theft</option>
+                            <option value="violence">Violence</option>
+                            <option value="weapon">Weapon-related signal</option>
+                            <option value="fire">Fire</option>
+                            <option value="medical_emergency">Medical emergency</option>
+                            <option value="loitering">Prolonged presence</option>
+                            <option value="crowd">Crowd activity</option>
+                        </select>
+                    </div>
+
+                    <div class="module-card">
+                        <label for="rankingConfidence">Detection Confidence (0–1)</label>
+                        <input
+                            type="number"
+                            id="rankingConfidence"
+                            min="0"
+                            max="1"
+                            step="0.01"
+                            value="0.80"
+                        >
+                    </div>
+
+                    <div class="module-card">
+                        <label for="rankingRiskScore">Risk Score (0–100)</label>
+                        <input
+                            type="number"
+                            id="rankingRiskScore"
+                            min="0"
+                            max="100"
+                            value="30"
+                        >
+                    </div>
+
+                </div>
+
+                <div class="module-actions">
+                    <button id="rankAlertButton">Rank Alert</button>
+                </div>
+
+                <div id="rankingResult" class="module-output">
+                    No alert ranking has been requested.
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- RETROSPECTIVE ANALYSIS -->
+
+        <section id="retrospective" class="section">
+
+            <div class="section-heading">
+                <h2>◷ Retrospective Analysis</h2>
+                <p>Review historical incident records and identify patterns.</p>
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Incident History Analysis</h3>
+
+                <p>
+                    Analyse saved incident records to understand event trends.
+                    Historical patterns do not establish that a future incident
+                    will occur.
+                </p>
+
+                <div class="module-actions">
+                    <button id="runRetrospectiveButton">Analyse Incident History</button>
+                </div>
+
+                <div id="retrospectiveResult" class="module-output">
+                    Retrospective analysis has not been run.
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- FEEDBACK LEARNING -->
+
+        <section id="feedbackLearning" class="section">
+
+            <div class="section-heading">
+                <h2>✧ Human Feedback and Learning</h2>
+                <p>Record human decisions to support system evaluation.</p>
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Submit Incident Feedback</h3>
+
+                <label for="feedbackIncidentId">Incident ID</label>
+                <input
+                    type="number"
+                    id="feedbackIncidentId"
+                    min="1"
+                    placeholder="Enter incident ID"
+                >
+
+                <label for="feedbackDecision">Human Review Decision</label>
+                <select id="feedbackDecision">
+                    <option value="confirmed">Confirmed</option>
+                    <option value="false_alarm">False alarm</option>
+                    <option value="needs_review">Needs further review</option>
+                </select>
+
+                <label for="feedbackNotes">Review Notes</label>
+                <textarea
+                    id="feedbackNotes"
+                    placeholder="Enter optional review notes..."
+                ></textarea>
+
+                <div class="module-actions">
+                    <button id="submitFeedbackButton">Submit Feedback</button>
+                    <button id="loadFeedbackButton" class="secondary-btn">Load Feedback</button>
+                    <button id="feedbackSummaryButton" class="secondary-btn">View Feedback Summary</button>
+                </div>
+
+                <div id="feedbackMessage" class="module-output">
+                    No feedback submitted yet.
+                </div>
+
+                <div id="feedbackSummary" class="module-output">
+                    Feedback summary has not been loaded.
+                </div>
+
+                <div id="feedbackList" class="module-output">
+                    Feedback records will appear here.
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- EVIDENCE REPORTS -->
+
+        <section id="evidenceReports" class="section">
+
+            <div class="section-heading">
+                <h2>▤ Evidence Reports</h2>
+                <p>Generate structured reports from saved incident information.</p>
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Generate Incident Report</h3>
+
+                <label for="evidenceIncidentId">Incident ID</label>
+                <input
+                    type="number"
+                    id="evidenceIncidentId"
+                    min="1"
+                    placeholder="Enter incident ID"
+                >
+
+                <div class="module-actions">
+                    <button id="generateEvidenceButton">Generate Evidence Report</button>
+                </div>
+
+                <div id="evidenceResult" class="evidence-report">
+                    No evidence report generated.
+                </div>
+
+                <p class="risk-note">
+                    Reports contain available system records and context.
+                    They are not independently verified forensic evidence.
+                </p>
+
+            </div>
+
+        </section>
+
+        <!-- MULTI-AGENCY RESPONSE WORKFLOW -->
+
+        <section id="responseWorkflow" class="section">
+
+            <div class="section-heading">
+                <h2>⬡ Multi-Agency Response Workflow</h2>
+                <p>Prepare and review simulated response requests for relevant agencies.</p>
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Create Response Request</h3>
+
+                <label for="responseIncidentId">Incident ID</label>
+                <input
+                    type="number"
+                    id="responseIncidentId"
+                    min="1"
+                    placeholder="Enter an existing incident ID"
+                >
+
+                <label for="responseAgency">Select Agency</label>
+                <select id="responseAgency">
+                    <option value="POLICE">Police</option>
+                    <option value="FIRE">Fire Department</option>
+                    <option value="HOSPITAL">Hospital</option>
+                </select>
+
+                <label for="responseNotes">Response Notes</label>
+                <textarea
+                    id="responseNotes"
+                    placeholder="Enter relevant response notes..."
+                ></textarea>
+
+                <div class="module-actions">
+                    <button id="createResponseButton">Create Response Request</button>
+                    <button id="loadResponsesButton" class="secondary-btn">Refresh Requests</button>
+                </div>
+
+                <div id="responseMessage" class="module-output">
+                    No response request created.
+                </div>
+
+                <div class="response-warning">
+                    IMPORTANT: This is a simulated response workflow.
+                    Requests require authorised human review. This system
+                    does not contact or dispatch real police, fire or hospital
+                    services.
+                </div>
+
+            </div>
+
+            <div class="module-panel">
+
+                <h3>Response Requests</h3>
+
+                <div id="responseList">
+                    <p class="module-empty">Response requests will appear here.</p>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- FOOTER -->
 
         <footer class="footer">
             <p>SENTINEL AI MAX | Intelligent Emergency Response System</p>
@@ -361,7 +562,7 @@
 
 </div>
 
-<script src="/script.js?v=2"></script>
+<script src="/script.js?v=4"></script>
 
 </body>
 </html>

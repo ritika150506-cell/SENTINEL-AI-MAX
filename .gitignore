@@ -9,3 +9,4 @@ results/
 runs/
 *.pt
 .DS_Store
+sentinel_incidents.db

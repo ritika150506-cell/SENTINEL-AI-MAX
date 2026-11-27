@@ -9,23 +9,33 @@ PRIORITY_LEVELS = {
 EVENT_RULES = {
     "fire": {
         "score": 90,
-        "label": "Possible fire event"
+        "label": "Possible fire event",
+        "min_confidence": 0.70
     },
     "smoke": {
         "score": 70,
-        "label": "Possible smoke event"
+        "label": "Possible smoke event",
+        "min_confidence": 0.70
     },
     "person_down": {
         "score": 70,
-        "label": "Possible person-down event"
+        "label": "Possible person-down event",
+        "min_confidence": 0.70
     },
     "fall": {
         "score": 50,
-        "label": "Possible fall event"
+        "label": "Possible fall event",
+        "min_confidence": 0.70
+    },
+    "possible_fall": {
+        "score": 50,
+        "label": "Possible fall detected - needs review",
+        "min_confidence": 0.45
     },
     "vehicle_collision": {
         "score": 80,
-        "label": "Possible vehicle collision"
+        "label": "Possible vehicle collision",
+        "min_confidence": 0.70
     }
 }
 
@@ -66,10 +76,10 @@ def assess_scene(detections=None, event_signals=None):
         if event_type not in EVENT_RULES:
             continue
 
-        if confidence < 0.70:
-            continue
-
         rule = EVENT_RULES[event_type]
+
+        if confidence < rule["min_confidence"]:
+            continue
 
         score = max(score, rule["score"])
 

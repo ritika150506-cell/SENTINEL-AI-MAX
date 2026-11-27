@@ -1,6 +1,4 @@
 
-// SENTINEL AI MAX - Frontend Controller
-
 const webcam = document.getElementById("webcam");
 const cameraPlaceholder = document.getElementById("cameraPlaceholder");
 const liveIndicator = document.getElementById("liveIndicator");
@@ -13,19 +11,422 @@ const stopTracking = document.getElementById("stopTracking");
 
 const cameraMessage = document.getElementById("cameraMessage");
 const trackingOverlay = document.getElementById("trackingOverlay");
-const trackingContext = trackingOverlay.getContext("2d");
+const trackingContext = trackingOverlay
+    ? trackingOverlay.getContext("2d")
+    : null;
 
 let cameraStream = null;
 let trackingActive = false;
 let trackingInProgress = false;
 let trackingTimer = null;
 
+let incidents = [];
+let lastIncidentKey = "";
+let lastIncidentTime = 0;
+
+const behaviorIncidentTimes = {};
+
+
+// GENERAL HELPERS
+
+function getElement(id) {
+    return document.getElementById(id);
+}
+
+function setText(id, value) {
+    const element = getElement(id);
+    if (element) element.textContent = value;
+}
+
+function setHTML(id, value) {
+    const element = getElement(id);
+    if (element) element.innerHTML = value;
+}
+
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[character]);
+}
+
+async function apiRequest(url, options = {}) {
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new Error(
+            data.detail || data.message || `Request failed (${response.status})`
+        );
+    }
+
+    return data;
+}
+
+function showModuleMessage(id, message, color = "#94a3b8") {
+    const element = getElement(id);
+    if (!element) return;
+
+    element.textContent = message;
+    element.style.color = color;
+}
+
+function formatDate(value) {
+    if (!value) return "Time unavailable";
+
+    const date = new Date(value);
+
+    return Number.isNaN(date.getTime())
+        ? String(value)
+        : date.toLocaleString();
+}
+
+
+// CAMERA HEALTH DISPLAY
+
+let cameraHealthPanel = getElement("cameraHealthPanel");
+
+if (!cameraHealthPanel && cameraMessage && cameraMessage.parentElement) {
+    cameraHealthPanel = document.createElement("div");
+    cameraHealthPanel.id = "cameraHealthPanel";
+
+    cameraHealthPanel.style.cssText = [
+        "margin:10px 0",
+        "padding:12px 15px",
+        "border:1px solid rgba(34,211,238,0.25)",
+        "border-radius:10px",
+        "background:rgba(7,19,33,0.75)",
+        "color:#dbeafe",
+        "font-size:13px",
+        "line-height:1.6"
+    ].join(";");
+
+    cameraMessage.parentElement.insertBefore(
+        cameraHealthPanel,
+        cameraMessage
+    );
+}
+
+function renderCameraHealth(camera) {
+    if (!cameraHealthPanel) return;
+
+    const status = String(camera.status || "UNKNOWN").toUpperCase();
+
+    const statusColors = {
+        ONLINE: "#22c55e",
+        NO_FRAME: "#facc15",
+        ERROR: "#fb7185",
+        OFFLINE: "#94a3b8"
+    };
+
+    const color = statusColors[status] || "#94a3b8";
+    const lastFrame = camera.seconds_since_last_frame;
+
+    const lastFrameText = Number.isFinite(lastFrame)
+        ? `${lastFrame} seconds ago`
+        : "No frame received";
+
+    const resolution =
+        camera.width && camera.height
+            ? `${camera.width} × ${camera.height}`
+            : "Not available";
+
+    cameraHealthPanel.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="width:9px;height:9px;border-radius:50%;background:${color};display:inline-block"></span>
+            <strong>CAMERA HEALTH:</strong>
+            <strong style="color:${color}">${escapeHTML(status)}</strong>
+        </div>
+        <div>Resolution: ${escapeHTML(resolution)}</div>
+        <div>Last frame: ${escapeHTML(lastFrameText)}</div>
+        <div>Total frames received: ${escapeHTML(camera.frame_count ?? 0)}</div>
+    `;
+}
+
+async function updateCameraHealth() {
+    try {
+        const data = await apiRequest("/camera-health");
+
+        if (data.camera) {
+            renderCameraHealth(data.camera);
+        }
+    } catch (error) {
+        renderCameraHealth({
+            status: "OFFLINE",
+            width: 0,
+            height: 0,
+            frame_count: 0,
+            seconds_since_last_frame: null
+        });
+    }
+}
+
+updateCameraHealth();
+setInterval(updateCameraHealth, 3000);
+
+
+// CONTEXT ENGINE SETTINGS
+
+let contextPanel = getElement("contextPanel");
+
+function createContextPanel() {
+    if (contextPanel) return;
+
+    contextPanel = document.createElement("section");
+    contextPanel.id = "contextPanel";
+
+    contextPanel.style.cssText = [
+        "margin:15px 0",
+        "padding:18px",
+        "border:1px solid rgba(34,211,238,0.3)",
+        "border-radius:12px",
+        "background:rgba(7,19,33,0.9)",
+        "color:#dbeafe",
+        "font-size:13px",
+        "line-height:1.6"
+    ].join(";");
+
+    contextPanel.innerHTML = `
+        <h3 style="margin:0 0 6px;color:#22d3ee">
+            SCENE CONTEXT ENGINE
+        </h3>
+
+        <p style="margin:0 0 14px;color:#94a3b8">
+            Add information about the current surroundings to support
+            AI assessment and human review.
+        </p>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
+            <label>
+                Event type
+                <select id="contextEventMode" style="display:block;width:100%;padding:9px;margin-top:5px">
+                    <option value="normal">Normal</option>
+                    <option value="festival">Festival</option>
+                    <option value="sports_event">Sports event</option>
+                    <option value="public_gathering">Public gathering</option>
+                    <option value="traffic">Traffic</option>
+                    <option value="custom">Custom</option>
+                </select>
+            </label>
+
+            <label>
+                Event name
+                <input id="contextEventName" type="text" placeholder="Example: College fest" style="display:block;width:100%;padding:9px;margin-top:5px;box-sizing:border-box">
+            </label>
+
+            <label>
+                Location
+                <input id="contextLocation" type="text" placeholder="Enter camera location" style="display:block;width:100%;padding:9px;margin-top:5px;box-sizing:border-box">
+            </label>
+
+            <label>
+                Crowd level
+                <select id="contextCrowdLevel" style="display:block;width:100%;padding:9px;margin-top:5px">
+                    <option value="unknown">Unknown</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                </select>
+            </label>
+
+            <label>
+                Lighting condition
+                <select id="contextLighting" style="display:block;width:100%;padding:9px;margin-top:5px">
+                    <option value="unknown">Unknown</option>
+                    <option value="bright">Bright</option>
+                    <option value="normal">Normal</option>
+                    <option value="low">Low</option>
+                </select>
+            </label>
+        </div>
+
+        <label style="display:block;margin-top:12px">
+            Additional scene notes
+            <textarea id="contextNotes" rows="3" placeholder="Add useful surroundings or event information..." style="display:block;width:100%;padding:9px;margin-top:5px;box-sizing:border-box;resize:vertical"></textarea>
+        </label>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+            <button type="button" id="saveContextButton">Save Context</button>
+            <button type="button" id="resetContextButton">Reset Context</button>
+            <button type="button" id="assessContextButton">Assess Context</button>
+        </div>
+
+        <p id="contextMessage" style="margin:12px 0 0;color:#94a3b8">
+            Loading scene context...
+        </p>
+
+        <div id="contextAssessmentResult" style="margin-top:8px;white-space:pre-wrap"></div>
+
+        <p style="margin:12px 0 0;color:#94a3b8;font-size:12px">
+            Context is supporting information only. It does not confirm an event
+            or automatically suppress alerts. Human verification is required.
+        </p>
+    `;
+
+    if (cameraHealthPanel && cameraHealthPanel.parentElement) {
+        cameraHealthPanel.insertAdjacentElement("afterend", contextPanel);
+    } else if (cameraMessage && cameraMessage.parentElement) {
+        cameraMessage.parentElement.insertBefore(
+            contextPanel,
+            cameraMessage
+        );
+    } else {
+        document.body.prepend(contextPanel);
+    }
+}
+
+createContextPanel();
+
+const contextEventMode = getElement("contextEventMode");
+const contextEventName = getElement("contextEventName");
+const contextLocation = getElement("contextLocation");
+const contextCrowdLevel = getElement("contextCrowdLevel");
+const contextLighting = getElement("contextLighting");
+const contextNotes = getElement("contextNotes");
+
+const saveContextButton = getElement("saveContextButton");
+const resetContextButton = getElement("resetContextButton");
+const assessContextButton = getElement("assessContextButton");
+
+const contextMessage = getElement("contextMessage");
+const contextAssessmentResult = getElement("contextAssessmentResult");
+
+function showContextMessage(message, color = "#94a3b8") {
+    if (!contextMessage) return;
+
+    contextMessage.textContent = message;
+    contextMessage.style.color = color;
+}
+
+function fillContextForm(context) {
+    if (!context || typeof context !== "object") return;
+
+    if (contextEventMode) contextEventMode.value = context.event_mode || "normal";
+    if (contextEventName) contextEventName.value = context.event_name || "";
+    if (contextLocation) contextLocation.value = context.location || "";
+    if (contextCrowdLevel) contextCrowdLevel.value = context.crowd_level || "unknown";
+    if (contextLighting) contextLighting.value = context.lighting || "unknown";
+    if (contextNotes) contextNotes.value = context.notes || "";
+}
+
+function getContextFormData() {
+    return {
+        event_mode: contextEventMode?.value || "normal",
+        event_name: contextEventName?.value.trim() || "",
+        location: contextLocation?.value.trim() || "",
+        crowd_level: contextCrowdLevel?.value || "unknown",
+        lighting: contextLighting?.value || "unknown",
+        notes: contextNotes?.value.trim() || ""
+    };
+}
+
+async function loadSceneContext() {
+    try {
+        const data = await apiRequest("/context");
+        const context = data.context || data.scene_context || data;
+
+        fillContextForm(context);
+        showContextMessage("Scene context loaded successfully.", "#22c55e");
+    } catch (error) {
+        showContextMessage(
+            "Context service unavailable: " + error.message,
+            "#fb7185"
+        );
+    }
+}
+
+if (saveContextButton) {
+    saveContextButton.addEventListener("click", async function () {
+        saveContextButton.disabled = true;
+        showContextMessage("Saving scene context...");
+
+        try {
+            const data = await apiRequest("/context", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(getContextFormData())
+            });
+
+            fillContextForm(data.context || data.scene_context || data);
+            showContextMessage("Scene context saved successfully.", "#22c55e");
+        } catch (error) {
+            showContextMessage("Save failed: " + error.message, "#fb7185");
+        } finally {
+            saveContextButton.disabled = false;
+        }
+    });
+}
+
+if (resetContextButton) {
+    resetContextButton.addEventListener("click", async function () {
+        if (!confirm("Reset all scene context settings?")) return;
+
+        resetContextButton.disabled = true;
+        showContextMessage("Resetting scene context...");
+
+        try {
+            const data = await apiRequest("/context/reset", {
+                method: "POST"
+            });
+
+            fillContextForm(data.context || data.scene_context || data);
+
+            if (contextAssessmentResult) {
+                contextAssessmentResult.textContent = "";
+            }
+
+            showContextMessage("Scene context reset successfully.", "#22c55e");
+        } catch (error) {
+            showContextMessage("Reset failed: " + error.message, "#fb7185");
+        } finally {
+            resetContextButton.disabled = false;
+        }
+    });
+}
+
+if (assessContextButton) {
+    assessContextButton.addEventListener("click", async function () {
+        assessContextButton.disabled = true;
+        showContextMessage("Assessing scene context...");
+
+        try {
+            const data = await apiRequest("/context/assess", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ event_type: null })
+            });
+
+            if (contextAssessmentResult) {
+                contextAssessmentResult.textContent =
+                    JSON.stringify(data, null, 2);
+            }
+
+            showContextMessage(
+                "Context assessment completed. Human review is still required.",
+                "#22c55e"
+            );
+        } catch (error) {
+            showContextMessage("Assessment failed: " + error.message, "#fb7185");
+        } finally {
+            assessContextButton.disabled = false;
+        }
+    });
+}
+
+loadSceneContext();
+
 
 // CLOCK
 
 function updateClock() {
-    document.getElementById("clock").textContent =
-        new Date().toLocaleTimeString();
+    const clock = getElement("clock");
+
+    if (clock) {
+        clock.textContent = new Date().toLocaleTimeString();
+    }
 }
 
 updateClock();
@@ -35,23 +436,17 @@ setInterval(updateClock, 1000);
 // BACKEND STATUS
 
 async function checkBackend() {
-    const statusElement = document.getElementById("backendStatus");
+    const statusElement = getElement("backendStatus");
+    const dashboardStatus = getElement("dashboardStatus");
 
     try {
-        const response = await fetch("/health");
+        const data = await apiRequest("/health");
 
-        if (!response.ok) {
-            throw new Error("Backend unavailable");
-        }
-
-        const data = await response.json();
-
-        statusElement.textContent = data.status;
-        document.getElementById("dashboardStatus").textContent = "ONLINE";
-
+        if (statusElement) statusElement.textContent = data.status || "ONLINE";
+        if (dashboardStatus) dashboardStatus.textContent = "ONLINE";
     } catch (error) {
-        statusElement.textContent = "OFFLINE";
-        document.getElementById("dashboardStatus").textContent = "OFFLINE";
+        if (statusElement) statusElement.textContent = "OFFLINE";
+        if (dashboardStatus) dashboardStatus.textContent = "OFFLINE";
     }
 }
 
@@ -63,7 +458,6 @@ setInterval(checkBackend, 10000);
 
 document.querySelectorAll(".nav-link").forEach(link => {
     link.addEventListener("click", function () {
-
         document.querySelectorAll(".nav-link").forEach(item => {
             item.classList.remove("active");
         });
@@ -76,6 +470,8 @@ document.querySelectorAll(".nav-link").forEach(link => {
 // OBJECT DISPLAY
 
 function showObjects(detections, container) {
+    if (!container) return;
+
     container.innerHTML = "";
 
     if (!detections || detections.length === 0) {
@@ -93,178 +489,428 @@ function showObjects(detections, container) {
                 ? ` | ID ${item.id}`
                 : "";
 
+        const behavior = item.behavior
+            ? ` | ${item.behavior.description || item.behavior.status || ""}`
+            : "";
+
         element.textContent =
-            `${item.class} | ${item.confidence}%${trackingId}`;
+            `${item.class || item.class_name || "Object"} | ${item.confidence}%${trackingId}${behavior}`;
 
         container.appendChild(element);
     });
 }
 
-
 function updateDetectionCount(count) {
-    document.getElementById("detectionTotal").textContent =
-        String(count).padStart(2, "0");
+    const element = getElement("detectionTotal");
+
+    if (element) {
+        element.textContent = String(count).padStart(2, "0");
+    }
+}
+
+
+// INCIDENT MANAGEMENT
+
+function updateIncidentCounters() {
+    const total = getElement("incidentTotal");
+    const pending = getElement("incidentPending");
+    const verified = getElement("incidentVerified");
+
+    if (total) total.textContent = incidents.length;
+
+    if (pending) {
+        pending.textContent = incidents.filter(
+            item => item.status === "PENDING"
+        ).length;
+    }
+
+    if (verified) {
+        verified.textContent = incidents.filter(
+            item => item.status === "VERIFIED"
+        ).length;
+    }
+}
+
+function renderIncidents() {
+    const container = getElement("incidentList");
+    const emptyMessage = getElement("noIncidents");
+
+    updateIncidentCounters();
+
+    if (!container) return;
+
+    container.innerHTML = "";
+
+    if (incidents.length === 0) {
+        if (emptyMessage) emptyMessage.hidden = false;
+        return;
+    }
+
+    if (emptyMessage) emptyMessage.hidden = true;
+
+    incidents.forEach(incident => {
+        const card = document.createElement("div");
+        card.className = "incident-card";
+
+        const heading = document.createElement("h3");
+        heading.textContent = incident.title || "Incident";
+
+        const details = document.createElement("p");
+        details.textContent = incident.description || "No description";
+
+        const metadata = document.createElement("p");
+        const incidentTime = incident.time || formatDate(incident.created_at);
+
+        metadata.textContent =
+            `${incident.priority || "NORMAL"} | ${incidentTime}`;
+
+        const status = document.createElement("p");
+        status.textContent = `Status: ${incident.status || "PENDING"}`;
+
+        card.appendChild(heading);
+        card.appendChild(details);
+        card.appendChild(metadata);
+        card.appendChild(status);
+
+        if (incident.status === "PENDING") {
+            const verifyButton = document.createElement("button");
+            verifyButton.textContent = "Mark Reviewed";
+            verifyButton.className = "incident-action";
+
+            verifyButton.addEventListener("click", async function () {
+                try {
+                    await apiRequest(`/incidents/${incident.id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ status: "VERIFIED" })
+                    });
+
+                    incident.status = "VERIFIED";
+                    renderIncidents();
+                    refreshIncidentSelectors();
+                } catch (error) {
+                    alert(error.message);
+                }
+            });
+
+            const dismissButton = document.createElement("button");
+            dismissButton.textContent = "Dismiss";
+            dismissButton.className = "incident-action";
+
+            dismissButton.addEventListener("click", async function () {
+                try {
+                    await apiRequest(`/incidents/${incident.id}`, {
+                        method: "DELETE"
+                    });
+
+                    incidents = incidents.filter(
+                        item => item.id !== incident.id
+                    );
+
+                    renderIncidents();
+                    refreshIncidentSelectors();
+                } catch (error) {
+                    alert(error.message);
+                }
+            });
+
+            card.appendChild(verifyButton);
+            card.appendChild(dismissButton);
+        }
+
+        container.appendChild(card);
+    });
+}
+
+
+// SAVE INCIDENT TO DATABASE
+
+async function addIncident(title, description, priority, extra = {}) {
+    const now = Date.now();
+    const key = `${title}-${description}`;
+
+    if (
+        key === lastIncidentKey &&
+        now - lastIncidentTime < 30000
+    ) {
+        return;
+    }
+
+    lastIncidentKey = key;
+    lastIncidentTime = now;
+
+    const incidentData = {
+        title,
+        description,
+        priority,
+        status: "PENDING",
+        event_type: extra.event_type || "review_required",
+        confidence: extra.confidence ?? null,
+        track_ids: extra.track_ids || [],
+        evidence: extra.evidence || ""
+    };
+
+    try {
+        const savedIncident = await apiRequest("/incidents", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(incidentData)
+        });
+
+        incidents.unshift(savedIncident);
+        incidents = incidents.slice(0, 100);
+
+        renderIncidents();
+        refreshIncidentSelectors();
+    } catch (error) {
+        console.error("Incident history error:", error);
+
+        if (cameraMessage) {
+            cameraMessage.textContent =
+                "Incident could not be saved: " + error.message;
+        }
+    }
+}
+
+
+// BEHAVIOUR REVIEW INCIDENTS
+
+function addBehaviorReviewIncidents(events) {
+    if (!Array.isArray(events)) return;
+
+    events.forEach(event => {
+        if (!event || !event.type) return;
+
+        const now = Date.now();
+        const eventKey =
+            `${event.type}-${(event.track_ids || []).join("-")}`;
+
+        if (
+            behaviorIncidentTimes[eventKey] &&
+            now - behaviorIncidentTimes[eventKey] < 30000
+        ) {
+            return;
+        }
+
+        behaviorIncidentTimes[eventKey] = now;
+
+        const labels = {
+            possible_fight: "Possible physical interaction",
+            possible_following: "Possible following pattern",
+            possible_struggle: "Possible struggle / forced movement review",
+            possible_fall: "Possible fall detected - needs review"
+        };
+
+        const title = labels[event.type] || "Behaviour review required";
+        const confidence = Number(event.confidence);
+
+        const confidenceText = Number.isFinite(confidence)
+            ? `Indicator confidence: ${(confidence * 100).toFixed(0)}%. `
+            : "";
+
+        const tracks = Array.isArray(event.track_ids)
+            ? `Tracked IDs: ${event.track_ids.join(", ")}. `
+            : "";
+
+        const evidence =
+            event.evidence || "Temporal behaviour indicator received.";
+
+        const priority =
+            event.type === "possible_struggle" ||
+            event.type === "possible_fight"
+                ? "HIGH"
+                : "MEDIUM";
+
+        addIncident(
+            title,
+            `${confidenceText}${tracks}${evidence} Human verification required; this is not a confirmed crime.`,
+            priority,
+            {
+                event_type: event.type,
+                confidence: Number.isFinite(confidence) ? confidence : null,
+                track_ids: event.track_ids || [],
+                evidence: event.evidence || ""
+            }
+        );
+    });
+}
+
+
+// CLEAR INCIDENT HISTORY
+
+const clearIncidentsButton = getElement("clearIncidents");
+
+if (clearIncidentsButton) {
+    clearIncidentsButton.addEventListener("click", async function () {
+        if (!confirm("Clear all incident history? This cannot be undone.")) {
+            return;
+        }
+
+        try {
+            await apiRequest("/incidents", {
+                method: "DELETE"
+            });
+
+            incidents = [];
+            renderIncidents();
+            refreshIncidentSelectors();
+        } catch (error) {
+            alert(error.message);
+        }
+    });
 }
 
 
 // SMART RISK ASSESSMENT
 
-async function updateRiskAssessment(detections = []) {
-
-    const priorityElement = document.getElementById("riskPriority");
-    const scoreElement = document.getElementById("riskScore");
-    const objectElement = document.getElementById("riskObjectCount");
-    const reviewElement = document.getElementById("riskReviewStatus");
-    const reasonElement = document.getElementById("riskReason");
-
-    priorityElement.textContent = "ANALYSING";
-    reasonElement.textContent = "Checking validated emergency signals...";
+async function updateRiskAssessment(detections = [], eventSignals = []) {
+    const priorityElement = getElement("riskPriority");
+    const scoreElement = getElement("riskScore");
+    const objectElement = getElement("riskObjectCount");
+    const reviewElement = getElement("riskReviewStatus");
+    const reasonElement = getElement("riskReason");
 
     try {
-
-        const response = await fetch("/risk-assessment", {
+        const data = await apiRequest("/risk-assessment", {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                detections: detections,
-                event_signals: []
+                detections,
+                event_signals: Array.isArray(eventSignals) ? eventSignals : []
             })
         });
 
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.detail || "Risk assessment failed.");
+        if (priorityElement) {
+            priorityElement.textContent = data.review_priority || "LOW";
         }
 
-        priorityElement.textContent = data.review_priority || "LOW";
-        scoreElement.textContent = `${data.risk_score ?? 0} / 100`;
-        objectElement.textContent = data.detected_objects ?? detections.length;
-
-        reviewElement.textContent =
-            data.human_review_required ? "REQUIRED" : "NOT REQUIRED";
-
-        reasonElement.textContent =
-            Array.isArray(data.reasons)
-                ? data.reasons.join(" | ")
-                : "No additional information available.";
-
-        const priority = data.review_priority;
-
-        if (priority === "CRITICAL") {
-            priorityElement.style.color = "#ff4d6d";
-        } else if (priority === "HIGH") {
-            priorityElement.style.color = "#ff9f43";
-        } else if (priority === "MEDIUM") {
-            priorityElement.style.color = "#facc15";
-        } else {
-            priorityElement.style.color = "#22d3ee";
+        if (scoreElement) {
+            scoreElement.textContent = `${data.risk_score ?? 0} / 100`;
         }
 
+        if (objectElement) {
+            objectElement.textContent =
+                data.detected_objects ?? detections.length;
+        }
+
+        if (reviewElement) {
+            reviewElement.textContent =
+                data.human_review_required ? "REQUIRED" : "NOT REQUIRED";
+        }
+
+        const reasons = Array.isArray(data.reasons)
+            ? data.reasons.join(" | ")
+            : "No additional information available.";
+
+        if (reasonElement) reasonElement.textContent = reasons;
+
+        const priority = data.review_priority || "LOW";
+
+        if (priorityElement) {
+            if (priority === "CRITICAL") {
+                priorityElement.style.color = "#ff4d6d";
+            } else if (priority === "HIGH") {
+                priorityElement.style.color = "#ff9f43";
+            } else if (priority === "MEDIUM") {
+                priorityElement.style.color = "#facc15";
+            } else {
+                priorityElement.style.color = "#22d3ee";
+            }
+        }
+
+        if (priority === "HIGH" || priority === "CRITICAL") {
+            addIncident(
+                "AI Review Required",
+                `Risk assessment returned ${priority}. Please verify the footage.`,
+                priority,
+                { event_type: "risk_assessment" }
+            );
+        }
     } catch (error) {
-
-        priorityElement.textContent = "UNAVAILABLE";
-        scoreElement.textContent = "--";
-        reviewElement.textContent = "--";
-        reasonElement.textContent = error.message;
-
+        if (priorityElement) priorityElement.textContent = "UNAVAILABLE";
+        if (scoreElement) scoreElement.textContent = "--";
+        if (reviewElement) reviewElement.textContent = "--";
+        if (reasonElement) reasonElement.textContent = error.message;
     }
 }
 
 
-// HIGH QUALITY CAMERA CAPTURE
+// WEBCAM CAPTURE
 
 async function captureWebcamFrame(quality = 0.92) {
-
-    if (!webcam.videoWidth || !webcam.videoHeight) {
+    if (!webcam || !webcam.videoWidth || !webcam.videoHeight) {
         throw new Error("Camera frame is not ready.");
     }
 
     const canvas = document.createElement("canvas");
-
     canvas.width = webcam.videoWidth;
     canvas.height = webcam.videoHeight;
 
-    const context = canvas.getContext("2d", {
-        alpha: false
-    });
+    const context = canvas.getContext("2d", { alpha: false });
 
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
 
-    context.drawImage(
-        webcam,
-        0,
-        0,
-        canvas.width,
-        canvas.height
-    );
+    context.drawImage(webcam, 0, 0, canvas.width, canvas.height);
 
     const blob = await new Promise(resolve => {
-        canvas.toBlob(
-            resolve,
-            "image/jpeg",
-            quality
-        );
+        canvas.toBlob(resolve, "image/jpeg", quality);
     });
 
-    if (!blob) {
-        throw new Error("Could not capture camera frame.");
-    }
+    if (!blob) throw new Error("Could not capture camera frame.");
 
     return blob;
 }
 
 
-// WEBCAM START
+// START CAMERA
 
-startCamera.addEventListener("click", async function () {
+if (startCamera) {
+    startCamera.addEventListener("click", async function () {
+        try {
+            if (cameraMessage) {
+                cameraMessage.textContent = "Connecting to webcam...";
+            }
 
-    try {
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                    frameRate: { ideal: 30, max: 30 }
+                },
+                audio: false
+            });
 
-        cameraMessage.textContent = "Connecting to webcam...";
+            webcam.srcObject = cameraStream;
+            await webcam.play();
 
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                frameRate: { ideal: 30, max: 30 }
-            },
-            audio: false
-        });
+            if (cameraPlaceholder) cameraPlaceholder.hidden = true;
+            if (liveIndicator) liveIndicator.hidden = false;
 
-        webcam.srcObject = cameraStream;
+            startCamera.disabled = true;
+            if (stopCamera) stopCamera.disabled = false;
+            if (analyseCamera) analyseCamera.disabled = false;
+            if (startTracking) startTracking.disabled = false;
 
-        await webcam.play();
+            setText("cameraCount", "1");
 
-        cameraPlaceholder.hidden = true;
-        liveIndicator.hidden = false;
+            if (cameraMessage) {
+                cameraMessage.textContent = "Webcam connected successfully.";
+            }
 
-        startCamera.disabled = true;
-        stopCamera.disabled = false;
-        analyseCamera.disabled = false;
-        startTracking.disabled = false;
-
-        document.getElementById("cameraCount").textContent = "1";
-
-        cameraMessage.textContent =
-            "Webcam connected successfully.";
-
-    } catch (error) {
-
-        cameraMessage.textContent =
-            "Camera error: " + error.message;
-
-    }
-});
+            updateCameraHealth();
+        } catch (error) {
+            if (cameraMessage) {
+                cameraMessage.textContent = "Camera error: " + error.message;
+            }
+        }
+    });
+}
 
 
-// STOP TRACKING SESSION
+// STOP TRACKING
 
 function stopTrackingSession() {
-
     trackingActive = false;
 
     if (trackingTimer) {
@@ -274,313 +920,287 @@ function stopTrackingSession() {
 
     trackingInProgress = false;
 
-    trackingOverlay.width = 1;
-    trackingOverlay.height = 1;
+    if (trackingOverlay && trackingContext) {
+        trackingOverlay.width = 1;
+        trackingOverlay.height = 1;
+        trackingContext.clearRect(0, 0, 1, 1);
+    }
 
-    trackingContext.clearRect(0, 0, 1, 1);
+    if (startTracking) startTracking.disabled = !cameraStream;
+    if (stopTracking) stopTracking.disabled = true;
+    if (analyseCamera) analyseCamera.disabled = !cameraStream;
 
-    startTracking.disabled = !cameraStream;
-    stopTracking.disabled = true;
-    analyseCamera.disabled = !cameraStream;
-
-    document.getElementById("trackingStatus").textContent = "OFF";
-    document.getElementById("trackingStatusText").textContent = "OFF";
+    setText("trackingStatus", "OFF");
+    setText("trackingStatusText", "OFF");
 }
 
 
-// STOP WEBCAM
+// STOP CAMERA
 
-stopCamera.addEventListener("click", function () {
+if (stopCamera) {
+    stopCamera.addEventListener("click", function () {
+        stopTrackingSession();
 
-    stopTrackingSession();
-
-    if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        cameraStream = null;
-    }
-
-    webcam.srcObject = null;
-
-    cameraPlaceholder.hidden = false;
-    liveIndicator.hidden = true;
-
-    startCamera.disabled = false;
-    stopCamera.disabled = true;
-    analyseCamera.disabled = true;
-    startTracking.disabled = true;
-
-    document.getElementById("cameraCount").textContent = "0";
-
-    cameraMessage.textContent = "Webcam disconnected.";
-
-});
-
-
-// ANALYSE WEBCAM FRAME
-
-analyseCamera.addEventListener("click", async function () {
-
-    if (!cameraStream || !webcam.videoWidth) {
-        cameraMessage.textContent = "Start the webcam first.";
-        return;
-    }
-
-    analyseCamera.disabled = true;
-    cameraMessage.textContent = "Analysing camera frame...";
-
-    try {
-
-        const blob = await captureWebcamFrame(0.95);
-
-        const formData = new FormData();
-        formData.append("file", blob, "webcam.jpg");
-
-        const response = await fetch("/detect", {
-            method: "POST",
-            body: formData
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.detail || "Detection failed.");
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(track => track.stop());
+            cameraStream = null;
         }
 
-        document.getElementById("cameraResults").hidden = false;
+        if (webcam) webcam.srcObject = null;
+        if (cameraPlaceholder) cameraPlaceholder.hidden = false;
+        if (liveIndicator) liveIndicator.hidden = true;
 
-        document.getElementById("cameraObjectCount").textContent =
-            "Currently detected objects: " + data.total_objects;
+        if (startCamera) startCamera.disabled = false;
+        if (stopCamera) stopCamera.disabled = true;
+        if (analyseCamera) analyseCamera.disabled = true;
+        if (startTracking) startTracking.disabled = true;
 
-        showObjects(
-            data.detections,
-            document.getElementById("cameraObjectList")
-        );
+        setText("cameraCount", "0");
 
-        updateDetectionCount(data.total_objects);
+        if (cameraMessage) {
+            cameraMessage.textContent = "Webcam disconnected.";
+        }
 
-        await updateRiskAssessment(data.detections);
+        fetch("/camera-health/reset", {
+            method: "POST"
+        }).then(updateCameraHealth).catch(updateCameraHealth);
+    });
+}
 
-        cameraMessage.textContent =
-            "Frame analysis completed.";
 
-    } catch (error) {
+// ANALYSE SINGLE CAMERA FRAME
 
-        cameraMessage.textContent =
-            "Error: " + error.message;
+if (analyseCamera) {
+    analyseCamera.addEventListener("click", async function () {
+        if (!cameraStream || !webcam?.videoWidth) {
+            if (cameraMessage) cameraMessage.textContent = "Start the webcam first.";
+            return;
+        }
 
-    } finally {
+        analyseCamera.disabled = true;
 
-        analyseCamera.disabled = !cameraStream || trackingActive;
+        if (cameraMessage) cameraMessage.textContent = "Analysing camera frame...";
 
-    }
-});
+        try {
+            const blob = await captureWebcamFrame(0.95);
+            const formData = new FormData();
+
+            formData.append("file", blob, "webcam.jpg");
+
+            const data = await apiRequest("/detect", {
+                method: "POST",
+                body: formData
+            });
+
+            const results = getElement("cameraResults");
+            if (results) results.hidden = false;
+
+            setText(
+                "cameraObjectCount",
+                "Currently detected objects: " + data.total_objects
+            );
+
+            showObjects(data.detections, getElement("cameraObjectList"));
+            updateDetectionCount(data.total_objects);
+
+            await updateRiskAssessment(
+                data.detections,
+                data.behavior_events || []
+            );
+
+            if (cameraMessage) {
+                cameraMessage.textContent = "Frame analysis completed.";
+            }
+        } catch (error) {
+            if (cameraMessage) {
+                cameraMessage.textContent = "Error: " + error.message;
+            }
+        } finally {
+            analyseCamera.disabled = !cameraStream || trackingActive;
+        }
+    });
+}
 
 
 // IMAGE UPLOAD DETECTION
 
-const imageInput = document.getElementById("imageInput");
-const detectButton = document.getElementById("detectButton");
+const imageInput = getElement("imageInput");
+const detectButton = getElement("detectButton");
 
-detectButton.addEventListener("click", async function () {
+if (detectButton && imageInput) {
+    detectButton.addEventListener("click", async function () {
+        const file = imageInput.files[0];
 
-    const file = imageInput.files[0];
-
-    if (!file) {
-        document.getElementById("uploadMessage").textContent =
-            "Please select an image first.";
-        return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-        document.getElementById("uploadMessage").textContent =
-            "Image must be smaller than 10 MB.";
-        return;
-    }
-
-    detectButton.disabled = true;
-
-    const message = document.getElementById("uploadMessage");
-
-    message.textContent = "AI is analysing your image...";
-
-    try {
-
-        const formData = new FormData();
-        formData.append("file", file);
-
-        const response = await fetch("/detect", {
-            method: "POST",
-            body: formData
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.detail || "Detection failed.");
+        if (!file) {
+            setText("uploadMessage", "Please select an image first.");
+            return;
         }
 
-        document.getElementById("imageResults").hidden = false;
+        if (file.size > 10 * 1024 * 1024) {
+            setText("uploadMessage", "Image must be smaller than 10 MB.");
+            return;
+        }
 
-        document.getElementById("resultImage").src =
-            data.image_url + "?t=" + Date.now();
+        detectButton.disabled = true;
+        setText("uploadMessage", "AI is analysing your image...");
 
-        document.getElementById("imageObjectCount").textContent =
-            "Total objects detected: " + data.total_objects;
+        try {
+            const formData = new FormData();
+            formData.append("file", file);
 
-        showObjects(
-            data.detections,
-            document.getElementById("imageObjectList")
-        );
+            const data = await apiRequest("/detect", {
+                method: "POST",
+                body: formData
+            });
 
-        updateDetectionCount(data.total_objects);
+            const results = getElement("imageResults");
+            if (results) results.hidden = false;
 
-        await updateRiskAssessment(data.detections);
+            const resultImage = getElement("resultImage");
 
-        message.textContent =
-            "Image detection completed successfully.";
+            if (resultImage) {
+                resultImage.src = data.image_url + "?t=" + Date.now();
+            }
 
-    } catch (error) {
+            setText(
+                "imageObjectCount",
+                "Total objects detected: " + data.total_objects
+            );
 
-        message.textContent =
-            "Error: " + error.message;
+            showObjects(data.detections, getElement("imageObjectList"));
+            updateDetectionCount(data.total_objects);
 
-    } finally {
+            await updateRiskAssessment(
+                data.detections,
+                data.behavior_events || []
+            );
 
-        detectButton.disabled = false;
-
-    }
-});
+            setText("uploadMessage", "Image detection completed successfully.");
+        } catch (error) {
+            setText("uploadMessage", "Error: " + error.message);
+        } finally {
+            detectButton.disabled = false;
+        }
+    });
+}
 
 
 // START CONTINUOUS TRACKING
 
-startTracking.addEventListener("click", async function () {
-
-    if (!cameraStream) {
-        cameraMessage.textContent = "Start the webcam first.";
-        return;
-    }
-
-    trackingActive = true;
-
-    startTracking.disabled = true;
-    stopTracking.disabled = false;
-    analyseCamera.disabled = true;
-
-    document.getElementById("trackingStatus").textContent = "ON";
-    document.getElementById("trackingStatusText").textContent = "ON";
-
-    cameraMessage.textContent = "Starting AI tracking...";
-
-    try {
-
-        const response = await fetch("/track-reset", {
-            method: "POST"
-        });
-
-        if (!response.ok) {
-            throw new Error("Could not reset tracking.");
+if (startTracking) {
+    startTracking.addEventListener("click", async function () {
+        if (!cameraStream) {
+            if (cameraMessage) cameraMessage.textContent = "Start the webcam first.";
+            return;
         }
 
-        runTracking();
+        trackingActive = true;
+        startTracking.disabled = true;
 
-    } catch (error) {
+        if (stopTracking) stopTracking.disabled = false;
+        if (analyseCamera) analyseCamera.disabled = true;
 
-        cameraMessage.textContent =
-            "Could not start tracking: " + error.message;
+        setText("trackingStatus", "ON");
+        setText("trackingStatusText", "ON");
 
-        stopTrackingSession();
+        if (cameraMessage) cameraMessage.textContent = "Starting AI tracking...";
 
-    }
-});
+        try {
+            await apiRequest("/track-reset", { method: "POST" });
+            runTracking();
+        } catch (error) {
+            if (cameraMessage) {
+                cameraMessage.textContent = "Could not start tracking: " + error.message;
+            }
+
+            stopTrackingSession();
+        }
+    });
+}
 
 
 // STOP CONTINUOUS TRACKING
 
-stopTracking.addEventListener("click", function () {
+if (stopTracking) {
+    stopTracking.addEventListener("click", function () {
+        stopTrackingSession();
 
-    stopTrackingSession();
-
-    cameraMessage.textContent = "AI tracking stopped.";
-
-});
+        if (cameraMessage) cameraMessage.textContent = "AI tracking stopped.";
+    });
+}
 
 
 // TRACKING FRAME PROCESSING
 
 async function runTracking() {
-
-    if (!trackingActive || !cameraStream || trackingInProgress) {
-        return;
-    }
+    if (!trackingActive || !cameraStream || trackingInProgress) return;
 
     trackingInProgress = true;
 
     try {
-
         const blob = await captureWebcamFrame(0.92);
-
         const formData = new FormData();
 
-        formData.append(
-            "file",
-            blob,
-            "tracking_frame.jpg"
-        );
+        formData.append("file", blob, "tracking_frame.jpg");
 
-        const response = await fetch("/track-frame", {
+        const data = await apiRequest("/track-frame", {
             method: "POST",
             body: formData
         });
 
-        const data = await response.json();
+        drawTrackingBoxes(data);
+        addBehaviorReviewIncidents(data.behavior_events || []);
 
-        if (!response.ok) {
-            throw new Error(data.detail || "Tracking failed.");
+        if (cameraMessage) {
+            cameraMessage.textContent =
+                "Tracking active | Objects: " + data.total_objects;
         }
 
-        drawTrackingBoxes(data);
+        const results = getElement("cameraResults");
+        if (results) results.hidden = false;
 
-        cameraMessage.textContent =
-            "Tracking active | Objects: " + data.total_objects;
-
-        document.getElementById("cameraResults").hidden = false;
-
-        document.getElementById("cameraObjectCount").textContent =
-            "Currently tracked objects: " + data.total_objects;
-
-        showObjects(
-            data.detections,
-            document.getElementById("cameraObjectList")
+        setText(
+            "cameraObjectCount",
+            "Currently tracked objects: " + data.total_objects
         );
 
+        showObjects(data.detections, getElement("cameraObjectList"));
         updateDetectionCount(data.total_objects);
 
-        await updateRiskAssessment(data.detections);
+        if (
+            !runTracking.lastRiskUpdate ||
+            Date.now() - runTracking.lastRiskUpdate > 5000
+        ) {
+            runTracking.lastRiskUpdate = Date.now();
 
+            await updateRiskAssessment(
+                data.detections,
+                data.behavior_events || []
+            );
+        }
     } catch (error) {
-
-        cameraMessage.textContent =
-            "Tracking error: " + error.message;
-
+        if (cameraMessage) {
+            cameraMessage.textContent = "Tracking error: " + error.message;
+        }
     } finally {
-
         trackingInProgress = false;
 
         if (trackingActive) {
             trackingTimer = setTimeout(runTracking, 600);
         }
-
     }
 }
 
 
-// DRAW TRACKING BOXES
+// DRAW TRACKING BOXES AND BEHAVIOUR
 
 function drawTrackingBoxes(data) {
+    if (!trackingOverlay || !trackingContext) return;
 
     const width = data.width;
     const height = data.height;
+
+    if (!width || !height) return;
 
     trackingOverlay.width = width;
     trackingOverlay.height = height;
@@ -588,27 +1208,23 @@ function drawTrackingBoxes(data) {
     trackingContext.clearRect(0, 0, width, height);
 
     trackingContext.lineWidth = Math.max(2, width / 600);
+    trackingContext.font = `bold ${Math.max(14, width / 55)}px Arial`;
 
-    trackingContext.font =
-        `bold ${Math.max(14, width / 55)}px Arial`;
-
-    data.detections.forEach(item => {
-
+    (data.detections || []).forEach(item => {
         const [x1, y1, x2, y2] = item.box;
+
+        const behavior = item.behavior
+            ? ` | ${item.behavior.status}`
+            : "";
+
+        const label = item.id === null
+            ? `${item.class} | ${item.confidence}%${behavior}`
+            : `${item.class} | ${item.confidence}% | ID ${item.id}${behavior}`;
 
         trackingContext.strokeStyle = "#22d3ee";
         trackingContext.fillStyle = "#22d3ee";
 
-        trackingContext.strokeRect(
-            x1,
-            y1,
-            x2 - x1,
-            y2 - y1
-        );
-
-        const label = item.id === null
-            ? `${item.class} | ${item.confidence}%`
-            : `${item.class} | ${item.confidence}% | ID ${item.id}`;
+        trackingContext.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
         const labelY = Math.max(20, y1 - 7);
 
@@ -620,18 +1236,489 @@ function drawTrackingBoxes(data) {
         );
 
         trackingContext.fillStyle = "#071321";
-
-        trackingContext.fillText(
-            label,
-            x1 + 6,
-            labelY - 3
-        );
-
+        trackingContext.fillText(label, x1 + 6, labelY - 3);
     });
-
 }
 
 
-// INITIAL RISK ASSESSMENT
+// LOAD SAVED INCIDENT HISTORY
 
+async function loadIncidents() {
+    try {
+        const data = await apiRequest("/incidents");
+
+        incidents = Array.isArray(data) ? data.slice(0, 100) : [];
+
+        renderIncidents();
+        refreshIncidentSelectors();
+    } catch (error) {
+        console.error("Incident history load error:", error);
+        renderIncidents();
+    }
+}
+
+
+// NEW MODULE: INCIDENT SELECTORS
+
+function refreshIncidentSelectors() {
+    const selectorIds = [
+        "feedbackIncidentId",
+        "evidenceIncidentId",
+        "responseIncidentId"
+    ];
+
+    selectorIds.forEach(id => {
+        const element = getElement(id);
+        if (!element) return;
+
+        const currentValue = element.value;
+
+        if (element.tagName === "SELECT") {
+            element.innerHTML =
+                '<option value="">Select an incident</option>';
+
+            incidents.forEach(incident => {
+                const option = document.createElement("option");
+                option.value = incident.id;
+                option.textContent =
+                    `#${incident.id} - ${incident.title || "Incident"}`;
+
+                element.appendChild(option);
+            });
+
+            if (currentValue) element.value = currentValue;
+        }
+    });
+}
+
+
+// NEW MODULE: SMART ALERT RANKING
+
+const rankAlertButton = getElement("rankAlertButton");
+
+if (rankAlertButton) {
+    rankAlertButton.addEventListener("click", async function () {
+        rankAlertButton.disabled = true;
+        setHTML("rankingResult", "Calculating alert priority...");
+
+        try {
+            const eventType = getElement("rankingEventType")?.value || "review_required";
+            const confidence = Number(getElement("rankingConfidence")?.value || 0);
+            const riskScore = Number(getElement("rankingRiskScore")?.value || 0);
+
+            if (
+                !Number.isFinite(confidence) ||
+                !Number.isFinite(riskScore)
+            ) {
+                throw new Error("Enter valid confidence and risk score values.");
+            }
+
+            const data = await apiRequest("/alerts/rank", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    event_type: eventType,
+                    confidence,
+                    risk_score: riskScore
+                })
+            });
+
+            const result = getElement("rankingResult");
+
+            if (result) {
+                result.textContent = JSON.stringify(data, null, 2);
+            }
+        } catch (error) {
+            setText("rankingResult", "Ranking failed: " + error.message);
+        } finally {
+            rankAlertButton.disabled = false;
+        }
+    });
+}
+
+
+// NEW MODULE: RETROSPECTIVE ANALYSIS
+
+const runRetrospectiveButton = getElement("runRetrospectiveButton");
+
+async function loadRetrospective() {
+    const button = runRetrospectiveButton;
+
+    if (button) button.disabled = true;
+
+    setText("retrospectiveResult", "Analysing incident history...");
+
+    try {
+        const data = await apiRequest("/retrospective");
+
+        const result = getElement("retrospectiveResult");
+
+        if (result) {
+            result.textContent = JSON.stringify(data, null, 2);
+        }
+    } catch (error) {
+        setText("retrospectiveResult", "Retrospective analysis failed: " + error.message);
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+if (runRetrospectiveButton) {
+    runRetrospectiveButton.addEventListener("click", loadRetrospective);
+}
+
+
+// NEW MODULE: FEEDBACK LEARNING
+
+const submitFeedbackButton = getElement("submitFeedbackButton");
+const loadFeedbackButton = getElement("loadFeedbackButton");
+const feedbackSummaryButton = getElement("feedbackSummaryButton");
+
+if (submitFeedbackButton) {
+    submitFeedbackButton.addEventListener("click", async function () {
+        submitFeedbackButton.disabled = true;
+
+        try {
+            const incidentId = getElement("feedbackIncidentId")?.value.trim();
+            const decision = getElement("feedbackDecision")?.value;
+            const notes = getElement("feedbackNotes")?.value.trim() || "";
+
+            if (!incidentId) {
+                throw new Error("Enter or select an incident ID.");
+            }
+
+            if (!decision) {
+                throw new Error("Select a feedback decision.");
+            }
+
+            const data = await apiRequest("/feedback", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    incident_id: Number(incidentId),
+                    decision,
+                    notes
+                })
+            });
+
+            showModuleMessage(
+                "feedbackMessage",
+                data.message || "Feedback submitted successfully.",
+                "#22c55e"
+            );
+
+            getElement("feedbackNotes").value = "";
+
+            await loadFeedback();
+            await loadFeedbackSummary();
+        } catch (error) {
+            showModuleMessage(
+                "feedbackMessage",
+                "Feedback failed: " + error.message,
+                "#fb7185"
+            );
+        } finally {
+            submitFeedbackButton.disabled = false;
+        }
+    });
+}
+
+async function loadFeedback() {
+    try {
+        const data = await apiRequest("/feedback");
+        const list = getElement("feedbackList");
+
+        if (!list) return;
+
+        list.innerHTML = "";
+
+        const records = Array.isArray(data)
+            ? data
+            : (data.feedback || data.records || []);
+
+        if (!records.length) {
+            list.textContent = "No feedback records available.";
+            return;
+        }
+
+        records.forEach(record => {
+            const card = document.createElement("div");
+            card.className = "feedback-card";
+
+            const heading = document.createElement("strong");
+            heading.textContent =
+                `Incident #${record.incident_id ?? "Unknown"} — ${record.decision || "Feedback"}`;
+
+            const details = document.createElement("p");
+            details.textContent = record.notes || "No notes provided.";
+
+            const date = document.createElement("small");
+            date.textContent = formatDate(record.created_at || record.timestamp);
+
+            card.appendChild(heading);
+            card.appendChild(details);
+            card.appendChild(date);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        setText("feedbackList", "Could not load feedback: " + error.message);
+    }
+}
+
+async function loadFeedbackSummary() {
+    try {
+        const data = await apiRequest("/feedback/summary");
+
+        const summary = getElement("feedbackSummary");
+
+        if (summary) {
+            summary.textContent = JSON.stringify(data, null, 2);
+        }
+    } catch (error) {
+        setText("feedbackSummary", "Could not load summary: " + error.message);
+    }
+}
+
+if (loadFeedbackButton) {
+    loadFeedbackButton.addEventListener("click", loadFeedback);
+}
+
+if (feedbackSummaryButton) {
+    feedbackSummaryButton.addEventListener("click", loadFeedbackSummary);
+}
+
+
+// NEW MODULE: EVIDENCE REPORT
+
+const generateEvidenceButton = getElement("generateEvidenceButton");
+
+if (generateEvidenceButton) {
+    generateEvidenceButton.addEventListener("click", async function () {
+        generateEvidenceButton.disabled = true;
+        setText("evidenceResult", "Generating evidence report...");
+
+        try {
+            const incidentId = getElement("evidenceIncidentId")?.value.trim();
+
+            if (!incidentId) {
+                throw new Error("Enter or select an incident ID.");
+            }
+
+            const data = await apiRequest(
+                `/incidents/${encodeURIComponent(incidentId)}/evidence-report`
+            );
+
+            const result = getElement("evidenceResult");
+
+            if (result) {
+                result.textContent = JSON.stringify(data, null, 2);
+            }
+        } catch (error) {
+            setText("evidenceResult", "Evidence report failed: " + error.message);
+        } finally {
+            generateEvidenceButton.disabled = false;
+        }
+    });
+}
+
+
+// NEW MODULE: MANUAL RESPONSE WORKFLOW
+
+const createResponseButton = getElement("createResponseButton");
+const loadResponsesButton = getElement("loadResponsesButton");
+
+async function loadResponses() {
+    try {
+        const data = await apiRequest("/responses");
+        const list = getElement("responseList");
+
+        if (!list) return;
+
+        list.innerHTML = "";
+
+        const records = Array.isArray(data)
+            ? data
+            : (data.responses || data.records || []);
+
+        if (!records.length) {
+            list.textContent = "No response workflow records available.";
+            return;
+        }
+
+        records.forEach(record => {
+            const card = document.createElement("div");
+            card.className = "response-card";
+
+            const heading = document.createElement("h3");
+            heading.textContent =
+                `${record.agency || "Agency"} — Incident #${record.incident_id ?? "Unknown"}`;
+
+            const status = document.createElement("p");
+            status.textContent = `Status: ${record.status || "UNKNOWN"}`;
+
+            const notes = document.createElement("p");
+            notes.textContent = record.notes || "No additional notes.";
+
+            const date = document.createElement("small");
+            date.textContent = formatDate(record.created_at || record.timestamp);
+
+            card.appendChild(heading);
+            card.appendChild(status);
+            card.appendChild(notes);
+            card.appendChild(date);
+
+            if (
+                record.status === "PENDING_REVIEW" &&
+                record.id !== undefined
+            ) {
+                const reviewButton = document.createElement("button");
+                reviewButton.type = "button";
+                reviewButton.textContent = "Review Response";
+
+                reviewButton.addEventListener("click", async function () {
+                    const decision = prompt(
+                        "Enter APPROVED or REJECTED:"
+                    );
+
+                    if (!decision) return;
+
+                    const normalizedDecision = decision.trim().toUpperCase();
+
+                    if (!["APPROVED", "REJECTED"].includes(normalizedDecision)) {
+                        alert("Please enter APPROVED or REJECTED.");
+                        return;
+                    }
+
+                    const reviewer = prompt("Enter reviewer name:");
+
+                    if (!reviewer || !reviewer.trim()) {
+                        alert("Reviewer name is required.");
+                        return;
+                    }
+
+                    const reviewNotes = prompt("Enter review notes:") || "";
+
+                    try {
+                        await apiRequest(`/responses/${record.id}/review`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                decision: normalizedDecision,
+                                reviewer: reviewer.trim(),
+                                notes: reviewNotes
+                            })
+                        });
+
+                        showModuleMessage(
+                            "responseMessage",
+                            "Response review submitted.",
+                            "#22c55e"
+                        );
+
+                        await loadResponses();
+                    } catch (error) {
+                        alert("Review failed: " + error.message);
+                    }
+                });
+
+                card.appendChild(reviewButton);
+            }
+
+            if (
+                record.status === "APPROVED" &&
+                record.id !== undefined
+            ) {
+                const completeButton = document.createElement("button");
+                completeButton.type = "button";
+                completeButton.textContent = "Mark Completed";
+
+                completeButton.addEventListener("click", async function () {
+                    if (!confirm("Mark this response workflow as completed?")) {
+                        return;
+                    }
+
+                    try {
+                        await apiRequest(`/responses/${record.id}/complete`, {
+                            method: "POST"
+                        });
+
+                        showModuleMessage(
+                            "responseMessage",
+                            "Response marked as completed.",
+                            "#22c55e"
+                        );
+
+                        await loadResponses();
+                    } catch (error) {
+                        alert("Could not complete response: " + error.message);
+                    }
+                });
+
+                card.appendChild(completeButton);
+            }
+
+            list.appendChild(card);
+        });
+    } catch (error) {
+        setText("responseList", "Could not load responses: " + error.message);
+    }
+}
+
+if (createResponseButton) {
+    createResponseButton.addEventListener("click", async function () {
+        createResponseButton.disabled = true;
+
+        try {
+            const incidentId = getElement("responseIncidentId")?.value.trim();
+            const agency = getElement("responseAgency")?.value;
+            const notes = getElement("responseNotes")?.value.trim() || "";
+
+            if (!incidentId) {
+                throw new Error("Enter or select an incident ID.");
+            }
+
+            if (!agency) {
+                throw new Error("Select an agency.");
+            }
+
+            const data = await apiRequest("/responses", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    incident_id: Number(incidentId),
+                    agency,
+                    notes
+                })
+            });
+
+            showModuleMessage(
+                "responseMessage",
+                data.message || "Response request created. Manual review is required.",
+                "#22c55e"
+            );
+
+            getElement("responseNotes").value = "";
+
+            await loadResponses();
+        } catch (error) {
+            showModuleMessage(
+                "responseMessage",
+                "Could not create response: " + error.message,
+                "#fb7185"
+            );
+        } finally {
+            createResponseButton.disabled = false;
+        }
+    });
+}
+
+if (loadResponsesButton) {
+    loadResponsesButton.addEventListener("click", loadResponses);
+}
+
+
+// INITIAL LOAD
+
+loadIncidents();
 updateRiskAssessment([]);
+refreshIncidentSelectors();
