@@ -1,9 +1,13 @@
 
 import time
 import math
+import threading
+
 
 pair_history = {}
 person_history = {}
+
+fight_lock = threading.RLock()
 
 CLOSE_DISTANCE = 0.18
 MIN_CLOSE_TIME = 1.5
@@ -24,12 +28,37 @@ def normalized_distance(point_a, point_b, diagonal):
 
 
 def get_valid_points(keypoints):
-    return {
-        point.get("name"): point
-        for point in keypoints
-        if point.get("name")
-        and point.get("confidence", 0) >= MIN_POSE_CONFIDENCE
-    }
+    if not isinstance(keypoints, list):
+        return {}
+
+    valid = {}
+
+    for point in keypoints:
+        if not isinstance(point, dict):
+            continue
+
+        name = point.get("name")
+
+        try:
+            confidence = float(point.get("confidence", 0))
+            x = float(point.get("x"))
+            y = float(point.get("y"))
+        except (TypeError, ValueError):
+            continue
+
+        if (
+            name
+            and confidence >= MIN_POSE_CONFIDENCE
+            and math.isfinite(x)
+            and math.isfinite(y)
+        ):
+            valid[name] = {
+                "x": x,
+                "y": y,
+                "confidence": confidence
+            }
+
+    return valid
 
 
 def update_person(person, now):
@@ -40,12 +69,20 @@ def update_person(person, now):
 
     box = person.get("box")
 
-    if not box or len(box) != 4:
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return
+
+    try:
+        x1, y1, x2, y2 = map(float, box)
+    except (TypeError, ValueError):
+        return
+
+    if not all(math.isfinite(value) for value in (x1, y1, x2, y2)):
         return
 
     center = (
-        (box[0] + box[2]) / 2,
-        (box[1] + box[3]) / 2
+        (x1 + x2) / 2,
+        (y1 + y2) / 2
     )
 
     person["center"] = center
@@ -166,183 +203,194 @@ def calculate_activity(track_id, now, diagonal):
 
 
 def analyse_fight_patterns(people, width, height):
+    if not isinstance(people, list):
+        return []
+
+    try:
+        width = float(width)
+        height = float(height)
+    except (TypeError, ValueError):
+        return []
+
+    if width <= 0 or height <= 0:
+        return []
+
     now = time.monotonic()
     diagonal = max(math.hypot(width, height), 1)
 
     events = []
 
-    for person in people:
-        update_person(person, now)
+    with fight_lock:
+        valid_people = []
 
-    for index, first in enumerate(people):
-        for second in people[index + 1:]:
-
-            first_id = first.get("id")
-            second_id = second.get("id")
-
-            if first_id is None or second_id is None:
+        for person in people:
+            if not isinstance(person, dict):
                 continue
 
-            first_box = first.get("box")
-            second_box = second.get("box")
+            update_person(person, now)
 
-            if not first_box or not second_box:
-                continue
+            if person.get("id") is not None and person.get("center"):
+                valid_people.append(person)
 
-            first_center = (
-                (first_box[0] + first_box[2]) / 2,
-                (first_box[1] + first_box[3]) / 2
-            )
+        for index, first in enumerate(valid_people):
+            for second in valid_people[index + 1:]:
 
-            second_center = (
-                (second_box[0] + second_box[2]) / 2,
-                (second_box[1] + second_box[3]) / 2
-            )
+                first_id = first.get("id")
+                second_id = second.get("id")
 
-            pair_key = tuple(sorted((first_id, second_id)))
+                if first_id == second_id:
+                    continue
 
-            pair = pair_history.setdefault(
-                pair_key,
-                {
-                    "close_since": None,
-                    "last_alert": 0,
-                    "last_seen": now
-                }
-            )
+                first_center = first["center"]
+                second_center = second["center"]
 
-            pair["last_seen"] = now
-
-            separation = normalized_distance(
-                first_center,
-                second_center,
-                diagonal
-            )
-
-            if separation > CLOSE_DISTANCE:
-                pair["close_since"] = None
-                continue
-
-            if pair["close_since"] is None:
-                pair["close_since"] = now
-
-            close_time = now - pair["close_since"]
-
-            if close_time < MIN_CLOSE_TIME:
-                continue
-
-            first_activity = calculate_activity(
-                first_id,
-                now,
-                diagonal
-            )
-
-            second_activity = calculate_activity(
-                second_id,
-                now,
-                diagonal
-            )
-
-            maximum_arm_activity = max(
-                first_activity["arm_motion"],
-                second_activity["arm_motion"]
-            )
-
-            maximum_rapid_activity = max(
-                first_activity["rapid_arm_motion"],
-                second_activity["rapid_arm_motion"]
-            )
-
-            combined_body_activity = (
-                first_activity["body_motion"]
-                + second_activity["body_motion"]
-            )
-
-            both_arm_activity = (
-                first_activity["arm_motion"] > 0.012
-                and second_activity["arm_motion"] > 0.012
-            )
-
-            rapid_arm_signal = (
-                maximum_arm_activity > 0.018
-                and maximum_rapid_activity > 0.15
-            )
-
-            body_signal = combined_body_activity > 0.012
-
-            movement_variation = (
-                first_activity["movement_variation"]
-                + second_activity["movement_variation"]
-            )
-
-            irregular_movement = movement_variation > 0.004
-
-            signals = [
-                rapid_arm_signal,
-                body_signal,
-                both_arm_activity,
-                irregular_movement
-            ]
-
-            signal_count = sum(signals)
-
-            if signal_count < 2:
-                continue
-
-            if now - pair["last_alert"] < ALERT_COOLDOWN:
-                continue
-
-            pair["last_alert"] = now
-
-            evidence = []
-
-            if rapid_arm_signal:
-                evidence.append(
-                    "Rapid arm and wrist movement detected"
+                pair_key = tuple(
+                    sorted((first_id, second_id), key=str)
                 )
 
-            if body_signal:
-                evidence.append(
-                    "Body movement detected during close interaction"
+                pair = pair_history.setdefault(
+                    pair_key,
+                    {
+                        "close_since": None,
+                        "last_alert": 0,
+                        "last_seen": now
+                    }
                 )
 
-            if both_arm_activity:
-                evidence.append(
-                    "Arm movement observed in both tracked people"
+                pair["last_seen"] = now
+
+                separation = normalized_distance(
+                    first_center,
+                    second_center,
+                    diagonal
                 )
 
-            if irregular_movement:
-                evidence.append(
-                    "Irregular movement patterns observed"
+                if separation > CLOSE_DISTANCE:
+                    pair["close_since"] = None
+                    continue
+
+                if pair["close_since"] is None:
+                    pair["close_since"] = now
+
+                close_time = now - pair["close_since"]
+
+                if close_time < MIN_CLOSE_TIME:
+                    continue
+
+                first_activity = calculate_activity(
+                    first_id,
+                    now,
+                    diagonal
                 )
 
-            confidence = min(
-                0.80,
-                0.35 + signal_count * 0.10
-            )
+                second_activity = calculate_activity(
+                    second_id,
+                    now,
+                    diagonal
+                )
 
-            events.append({
-                "type": "possible_fight",
-                "confidence": round(confidence, 2),
-                "track_ids": [first_id, second_id],
-                "evidence": "; ".join(evidence),
-                "interaction_duration": round(close_time, 1),
-                "human_review_required": True,
-                "automatic_dispatch": False
-            })
+                maximum_arm_activity = max(
+                    first_activity["arm_motion"],
+                    second_activity["arm_motion"]
+                )
 
-    for key in list(pair_history):
-        if now - pair_history[key]["last_seen"] > 10:
-            del pair_history[key]
+                maximum_rapid_activity = max(
+                    first_activity["rapid_arm_motion"],
+                    second_activity["rapid_arm_motion"]
+                )
 
-    for track_id in list(person_history):
-        history = person_history[track_id]
+                combined_body_activity = (
+                    first_activity["body_motion"]
+                    + second_activity["body_motion"]
+                )
 
-        if not history or now - history[-1]["time"] > 5:
-            del person_history[track_id]
+                both_arm_activity = (
+                    first_activity["arm_motion"] > 0.012
+                    and second_activity["arm_motion"] > 0.012
+                )
+
+                rapid_arm_signal = (
+                    maximum_arm_activity > 0.018
+                    and maximum_rapid_activity > 0.15
+                )
+
+                body_signal = combined_body_activity > 0.012
+
+                movement_variation = (
+                    first_activity["movement_variation"]
+                    + second_activity["movement_variation"]
+                )
+
+                irregular_movement = movement_variation > 0.004
+
+                signals = [
+                    rapid_arm_signal,
+                    body_signal,
+                    both_arm_activity,
+                    irregular_movement
+                ]
+
+                signal_count = sum(signals)
+
+                if signal_count < 2:
+                    continue
+
+                if now - pair["last_alert"] < ALERT_COOLDOWN:
+                    continue
+
+                pair["last_alert"] = now
+
+                evidence = []
+
+                if rapid_arm_signal:
+                    evidence.append(
+                        "Rapid arm and wrist movement detected"
+                    )
+
+                if body_signal:
+                    evidence.append(
+                        "Body movement detected during close interaction"
+                    )
+
+                if both_arm_activity:
+                    evidence.append(
+                        "Arm movement observed in both tracked people"
+                    )
+
+                if irregular_movement:
+                    evidence.append(
+                        "Irregular movement patterns observed"
+                    )
+
+                confidence = min(
+                    0.80,
+                    0.35 + signal_count * 0.10
+                )
+
+                events.append({
+                    "type": "possible_fight",
+                    "confidence": round(confidence, 2),
+                    "track_ids": [first_id, second_id],
+                    "evidence": "; ".join(evidence),
+                    "interaction_duration": round(close_time, 1),
+                    "human_review_required": True,
+                    "automatic_dispatch": False
+                })
+
+        for key in list(pair_history):
+            if now - pair_history[key]["last_seen"] > 10:
+                del pair_history[key]
+
+        for track_id in list(person_history):
+            history = person_history[track_id]
+
+            if not history or now - history[-1]["time"] > 5:
+                del person_history[track_id]
 
     return events
 
 
 def reset_fight_analysis():
-    pair_history.clear()
-    person_history.clear()
+    with fight_lock:
+        pair_history.clear()
+        person_history.clear()

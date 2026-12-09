@@ -10,10 +10,13 @@ import uuid
 import time
 import math
 
+
 model = None
 tracking_model = None
 pose_model = None
+
 model_lock = threading.RLock()
+tracker_config_lock = threading.Lock()
 
 CONFIDENCE_THRESHOLD = 0.25
 IMAGE_SIZE = 640
@@ -22,7 +25,7 @@ LOW_LIGHT_THRESHOLD = 75
 EVENT_COOLDOWN = 30
 TRACK_BUFFER = 60
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "yolo26n.pt"
 POSE_MODEL_PATH = BASE_DIR / "yolo26n-pose.pt"
 
@@ -47,6 +50,11 @@ def get_model():
 
     with model_lock:
         if model is None:
+            if not MODEL_PATH.exists():
+                raise FileNotFoundError(
+                    f"Detection model not found: {MODEL_PATH}"
+                )
+
             print("Loading YOLO26 detection model...")
             model = YOLO(str(MODEL_PATH))
             print("Detection model loaded!")
@@ -59,6 +67,11 @@ def get_tracking_model():
 
     with model_lock:
         if tracking_model is None:
+            if not MODEL_PATH.exists():
+                raise FileNotFoundError(
+                    f"Tracking model not found: {MODEL_PATH}"
+                )
+
             print("Loading dedicated tracking model...")
             tracking_model = YOLO(str(MODEL_PATH))
             print("Tracking model loaded!")
@@ -71,6 +84,11 @@ def get_pose_model():
 
     with model_lock:
         if pose_model is None:
+            if not POSE_MODEL_PATH.exists():
+                raise FileNotFoundError(
+                    f"Pose model not found: {POSE_MODEL_PATH}"
+                )
+
             print("Loading YOLO26 Pose model...")
             pose_model = YOLO(str(POSE_MODEL_PATH))
             print("Pose model loaded!")
@@ -93,10 +111,17 @@ match_thresh: 0.80
 fuse_score: True
 """
 
-    TRACKER_CONFIG_PATH.write_text(
-        config,
-        encoding="utf-8"
-    )
+    with tracker_config_lock:
+        if (
+            not TRACKER_CONFIG_PATH.exists()
+            or TRACKER_CONFIG_PATH.read_text(
+                encoding="utf-8"
+            ) != config
+        ):
+            TRACKER_CONFIG_PATH.write_text(
+                config,
+                encoding="utf-8"
+            )
 
     return str(TRACKER_CONFIG_PATH)
 
@@ -104,6 +129,9 @@ fuse_score: True
 def decode_image(image_bytes):
     if not image_bytes:
         raise ValueError("Empty image.")
+
+    if not isinstance(image_bytes, bytes):
+        raise ValueError("Image data must be bytes.")
 
     image = cv2.imdecode(
         np.frombuffer(image_bytes, np.uint8),
@@ -128,6 +156,9 @@ def decode_image(image_bytes):
 
 
 def is_low_light(image):
+    if image is None or image.size == 0:
+        return False
+
     gray = cv2.cvtColor(
         image,
         cv2.COLOR_BGR2GRAY
@@ -153,7 +184,7 @@ def extract_detections(results, yolo):
                     float(box.conf[0]) * 100, 2
                 ),
                 "box": [
-                    round(value)
+                    round(float(value))
                     for value in coordinates
                 ]
             })
@@ -187,7 +218,7 @@ def calculate_iou(box_a, box_b):
 
     union = area_a + area_b - intersection
 
-    return intersection / union if union else 0
+    return intersection / union if union > 0 else 0
 
 
 def extract_pose_keypoints(pose_results):
@@ -209,15 +240,15 @@ def extract_pose_keypoints(pose_results):
             points = []
 
             for point_index, point in enumerate(keypoints[index]):
+                if point_index >= len(POSE_KEYPOINT_NAMES):
+                    continue
+
                 confidence = 0
 
                 if confidence_data is not None:
                     confidence = float(
                         confidence_data[index][point_index]
                     )
-
-                if point_index >= len(POSE_KEYPOINT_NAMES):
-                    continue
 
                 points.append({
                     "name": POSE_KEYPOINT_NAMES[point_index],
@@ -228,8 +259,7 @@ def extract_pose_keypoints(pose_results):
 
             poses.append({
                 "box": [
-                    float(value)
-                    for value in box
+                    float(value) for value in box
                 ],
                 "keypoints": points
             })
@@ -251,7 +281,7 @@ def match_pose_to_person(person_box, poses):
             best_score = score
             best_pose = pose
 
-    if best_score >= 0.15:
+    if best_score >= 0.15 and best_pose is not None:
         return best_pose["keypoints"]
 
     return []
@@ -296,9 +326,7 @@ def analyse_person_movement(track_id, box, width, height):
             1
         )
 
-        movement_speed = (
-            distance / diagonal / elapsed
-        )
+        movement_speed = distance / diagonal / elapsed
 
         if movement_speed > 0.012:
             stationary_since = None
@@ -336,8 +364,10 @@ def analyse_person_movement(track_id, box, width, height):
 
     if status == "STATIONARY":
         description = f"Stationary for {duration:.1f}s"
+
     elif status == "MOVING":
         description = "Moving"
+
     else:
         description = "Observing movement"
 
@@ -476,13 +506,9 @@ def analyse_possible_fall(person, frame_height):
     box_width = max(x2 - x1, 1)
     box_height = max(y2 - y1, 1)
 
-    horizontal_box = (
-        box_width / box_height >= 1.15
-    )
+    horizontal_box = box_width / box_height >= 1.15
 
-    posture_signal = (
-        torso_horizontal or horizontal_box
-    )
+    posture_signal = torso_horizontal or horizontal_box
 
     fall_state = state.setdefault(
         "fall_state", {}
@@ -508,9 +534,9 @@ def analyse_possible_fall(person, frame_height):
         "confidence": 0.55,
         "track_ids": [track_id],
         "evidence": (
-            "A tracked person showed a downward "
-            "position change followed by a sustained "
-            "near-horizontal posture. Human review is needed."
+            "A tracked person showed a downward position "
+            "change followed by a sustained near-horizontal "
+            "posture. Human review is needed."
         ),
         "human_review_required": True,
         "automatic_dispatch": False
@@ -518,48 +544,51 @@ def analyse_possible_fall(person, frame_height):
 
 
 def analyse_interactions(person_detections, width, height):
-    # Interaction and following events are handled by
-    # specialised fight, struggle and night-following modules.
-    # This function only maintains shared movement history.
-
     update_person_histories(person_detections)
-
     return []
 
 
 def normalize_behavior_events(events):
-    global event_cooldowns
-
     now = time.monotonic()
     accepted = []
 
-    for event in events:
-        event_type = event.get("type")
+    if not isinstance(events, list):
+        return accepted
 
-        if not event_type:
+    for event in events:
+        if not isinstance(event, dict):
             continue
 
-        track_ids = event.get("track_ids", [])
+        event_type = event.get("type")
 
-        try:
-            track_ids = sorted(
-                set(int(value) for value in track_ids)
-            )
-        except (TypeError, ValueError):
-            track_ids = []
+        if not isinstance(event_type, str) or not event_type.strip():
+            continue
+
+        raw_track_ids = event.get("track_ids", [])
+
+        if not isinstance(raw_track_ids, (list, tuple)):
+            raw_track_ids = []
+
+        track_ids = []
+
+        for value in raw_track_ids:
+            try:
+                track_ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+
+        track_ids = sorted(set(track_ids))
 
         event["track_ids"] = track_ids
         event["human_review_required"] = True
         event["automatic_dispatch"] = False
 
         event_key = (
-            event_type,
+            event_type.strip().lower(),
             tuple(track_ids)
         )
 
-        last_time = event_cooldowns.get(
-            event_key, 0
-        )
+        last_time = event_cooldowns.get(event_key, 0)
 
         if now - last_time < EVENT_COOLDOWN:
             continue
@@ -588,11 +617,7 @@ def detect_image(image_bytes):
             verbose=False
         )
 
-    detections = extract_detections(
-        results,
-        yolo
-    )
-
+    detections = extract_detections(results, yolo)
     annotated_image = results[0].plot()
 
     results_dir = BASE_DIR / "uploads" / "results"
@@ -601,19 +626,11 @@ def detect_image(image_bytes):
         exist_ok=True
     )
 
-    filename = (
-        f"detection_{uuid.uuid4().hex[:10]}.jpg"
-    )
-
+    filename = f"detection_{uuid.uuid4().hex[:10]}.jpg"
     output_path = results_dir / filename
 
-    if not cv2.imwrite(
-        str(output_path),
-        annotated_image
-    ):
-        raise RuntimeError(
-            "Could not save detection image."
-        )
+    if not cv2.imwrite(str(output_path), annotated_image):
+        raise RuntimeError("Could not save detection image.")
 
     return {
         "filename": filename,
@@ -631,7 +648,6 @@ def track_frame(image_bytes):
 
     with model_lock:
         yolo = get_tracking_model()
-
         tracker_config = prepare_tracker_config()
 
         results = yolo.track(
@@ -675,11 +691,9 @@ def track_frame(image_bytes):
             item = {
                 "id": track_id,
                 "class": class_name,
-                "confidence": round(
-                    confidence * 100, 2
-                ),
+                "confidence": round(confidence * 100, 2),
                 "box": [
-                    round(value)
+                    round(float(value))
                     for value in coordinates
                 ]
             }
@@ -716,20 +730,18 @@ def track_frame(image_bytes):
         {
             "id": person.get("id"),
             "box": person["box"],
-            "keypoints": person.get(
-                "pose_keypoints", []
-            )
+            "keypoints": person.get("pose_keypoints", [])
         }
         for person in people
     ]
 
-    fight_events = analyse_fight_patterns(
-        fight_people,
-        width,
-        height
+    behavior_events.extend(
+        analyse_fight_patterns(
+            fight_people,
+            width,
+            height
+        )
     )
-
-    behavior_events.extend(fight_events)
 
     from backend.struggle_analysis import analyse_struggle
 
@@ -737,20 +749,18 @@ def track_frame(image_bytes):
         {
             "id": person.get("id"),
             "box": person["box"],
-            "keypoints": person.get(
-                "pose_keypoints", []
-            )
+            "keypoints": person.get("pose_keypoints", [])
         }
         for person in people
     ]
 
-    struggle_events = analyse_struggle(
-        struggle_people,
-        width,
-        height
+    behavior_events.extend(
+        analyse_struggle(
+            struggle_people,
+            width,
+            height
+        )
     )
-
-    behavior_events.extend(struggle_events)
 
     from backend.night_following import analyse_night_following
 
@@ -771,19 +781,12 @@ def track_frame(image_bytes):
 
     from backend.zone_analysis import analyse_zones
 
-    zone_events = analyse_zones(
-        people,
-        width,
-        height
+    behavior_events.extend(
+        analyse_zones(people, width, height)
     )
 
-    behavior_events.extend(zone_events)
-
     for person in people:
-        fall_event = analyse_possible_fall(
-            person,
-            height
-        )
+        fall_event = analyse_possible_fall(person, height)
 
         if fall_event:
             behavior_events.append(fall_event)
@@ -805,9 +808,7 @@ def track_frame(image_bytes):
         "width": width,
         "height": height,
         "lighting": {
-            "condition": (
-                "LOW_LIGHT" if low_light else "NORMAL"
-            ),
+            "condition": "LOW_LIGHT" if low_light else "NORMAL",
             "threshold": LOW_LIGHT_THRESHOLD
         }
     }
