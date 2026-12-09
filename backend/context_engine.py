@@ -1,11 +1,11 @@
 
-from datetime import datetime
+from datetime import datetime, timezone
 import threading
 
 
 context_lock = threading.Lock()
 
-scene_context = {
+DEFAULT_CONTEXT = {
     "event_mode": "normal",
     "event_name": "Normal Monitoring",
     "location": "Not specified",
@@ -13,6 +13,8 @@ scene_context = {
     "lighting": "unknown",
     "notes": ""
 }
+
+scene_context = DEFAULT_CONTEXT.copy()
 
 
 EVENT_MODES = {
@@ -39,20 +41,38 @@ LIGHTING_LEVELS = {
 }
 
 
+def clean_text(value, default="", max_length=500):
+    if value is None:
+        return default
+
+    return str(value).strip()[:max_length]
+
+
+def get_scene_context():
+    with context_lock:
+        return scene_context.copy()
+
+
 def set_scene_context(data):
     if not isinstance(data, dict):
         raise ValueError("Context must be a dictionary.")
 
-    event_mode = str(
-        data.get("event_mode", "normal")
+    event_mode = clean_text(
+        data.get("event_mode", "normal"),
+        "normal",
+        30
     ).lower()
 
-    crowd_level = str(
-        data.get("crowd_level", "unknown")
+    crowd_level = clean_text(
+        data.get("crowd_level", "unknown"),
+        "unknown",
+        20
     ).lower()
 
-    lighting = str(
-        data.get("lighting", "unknown")
+    lighting = clean_text(
+        data.get("lighting", "unknown"),
+        "unknown",
+        20
     ).lower()
 
     if event_mode not in EVENT_MODES:
@@ -66,18 +86,24 @@ def set_scene_context(data):
 
     updated_context = {
         "event_mode": event_mode,
-        "event_name": str(
-            data.get("event_name", event_mode)
-        )[:100],
-        "location": str(
-            data.get("location", "Not specified")
-        )[:150],
+        "event_name": clean_text(
+            data.get("event_name", event_mode),
+            event_mode,
+            100
+        ),
+        "location": clean_text(
+            data.get("location", "Not specified"),
+            "Not specified",
+            150
+        ),
         "crowd_level": crowd_level,
         "lighting": lighting,
-        "notes": str(
-            data.get("notes", "")
-        )[:500],
-        "updated_at": datetime.now().astimezone().isoformat()
+        "notes": clean_text(
+            data.get("notes", ""),
+            "",
+            500
+        ),
+        "updated_at": datetime.now(timezone.utc).astimezone().isoformat()
     }
 
     with context_lock:
@@ -85,11 +111,6 @@ def set_scene_context(data):
         scene_context.update(updated_context)
 
     return get_scene_context()
-
-
-def get_scene_context():
-    with context_lock:
-        return scene_context.copy()
 
 
 def assess_context(event_type=None):
@@ -103,19 +124,19 @@ def assess_context(event_type=None):
 
     if mode == "festival":
         explanations.append(
-            "A festival context has been declared. "
-            "Crowd activity may be expected."
+            "Festival context is active. "
+            "Higher crowd activity may be expected."
         )
 
     elif mode == "sports_event":
         explanations.append(
-            "A sports event context has been declared. "
-            "Running and close interactions may be expected."
+            "Sports event context is active. "
+            "Running and close physical interactions may be expected."
         )
 
     elif mode == "public_gathering":
         explanations.append(
-            "A public gathering has been declared. "
+            "Public gathering context is active. "
             "Crowd density should be considered."
         )
 
@@ -124,35 +145,58 @@ def assess_context(event_type=None):
             "Traffic monitoring context is active."
         )
 
+    elif mode == "custom":
+        explanations.append(
+            "Custom monitoring context is active."
+        )
+
     if crowd == "high":
         explanations.append(
-            "High crowd density is declared."
+            "High crowd density has been declared."
+        )
+
+    elif crowd == "medium":
+        explanations.append(
+            "Medium crowd density has been declared."
         )
 
     elif crowd == "low":
         explanations.append(
-            "Low crowd density is declared."
+            "Low crowd density has been declared."
         )
 
     if lighting == "low":
         explanations.append(
-            "Low lighting is declared. "
-            "Visual detection confidence may be affected."
+            "Low lighting may reduce visual detection reliability."
         )
 
-    if event_type:
+    elif lighting == "bright":
         explanations.append(
-            "The detected event still requires independent review."
+            "Bright lighting conditions have been declared."
+        )
+
+    valid_event = bool(
+        isinstance(event_type, str) and event_type.strip()
+    )
+
+    if valid_event:
+        explanations.append(
+            "Detected event: "
+            + event_type.strip()[:100]
+            + ". Independent human review is required."
         )
 
     return {
         "context": context,
         "context_notes": explanations,
-        "human_review_required": bool(event_type),
+        "event_type": event_type if valid_event else None,
+        "human_review_required": valid_event,
         "automatic_alert_suppression": False,
+        "automatic_dispatch": False,
         "message": (
-            "Context is additional information, not proof "
-            "that an event is safe or dangerous."
+            "Scene context is supporting information only. "
+            "It does not prove that an event is safe or dangerous, "
+            "and it must never automatically suppress an alert."
         )
     }
 
@@ -160,13 +204,6 @@ def assess_context(event_type=None):
 def reset_scene_context():
     with context_lock:
         scene_context.clear()
-        scene_context.update({
-            "event_mode": "normal",
-            "event_name": "Normal Monitoring",
-            "location": "Not specified",
-            "crowd_level": "unknown",
-            "lighting": "unknown",
-            "notes": ""
-        })
+        scene_context.update(DEFAULT_CONTEXT.copy())
 
     return get_scene_context()
