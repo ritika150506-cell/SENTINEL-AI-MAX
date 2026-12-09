@@ -1,6 +1,8 @@
 
 import time
+import math
 import threading
+import copy
 
 
 zone_lock = threading.RLock()
@@ -10,6 +12,34 @@ zone_history = {}
 
 DEFAULT_DWELL_TIME = 3
 ALERT_COOLDOWN = 30
+PERSON_TIMEOUT = 10
+
+
+def valid_number(value):
+    try:
+        number = float(value)
+        return math.isfinite(number)
+    except (TypeError, ValueError):
+        return False
+
+
+def parse_boolean(value, default=True):
+    if isinstance(value, bool):
+        return value
+
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+
+        if normalized in ("true", "1", "yes", "on"):
+            return True
+
+        if normalized in ("false", "0", "no", "off"):
+            return False
+
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+
+    return default
 
 
 def set_monitoring_zones(zones):
@@ -36,11 +66,11 @@ def set_monitoring_zones(zones):
             if not isinstance(point, (list, tuple)) or len(point) != 2:
                 continue
 
-            try:
-                x = float(point[0])
-                y = float(point[1])
-            except (TypeError, ValueError):
+            if not all(valid_number(value) for value in point):
                 continue
+
+            x = float(point[0])
+            y = float(point[1])
 
             if not (0 <= x <= 1 and 0 <= y <= 1):
                 continue
@@ -57,12 +87,15 @@ def set_monitoring_zones(zones):
         if not zone_id or zone_id in used_ids:
             continue
 
-        try:
-            dwell_time = float(
-                zone.get("min_dwell_seconds", DEFAULT_DWELL_TIME)
-            )
-        except (TypeError, ValueError):
+        dwell_value = zone.get(
+            "min_dwell_seconds",
+            DEFAULT_DWELL_TIME
+        )
+
+        if not valid_number(dwell_value):
             dwell_time = DEFAULT_DWELL_TIME
+        else:
+            dwell_time = float(dwell_value)
 
         if not 1 <= dwell_time <= 3600:
             dwell_time = DEFAULT_DWELL_TIME
@@ -75,7 +108,9 @@ def set_monitoring_zones(zones):
             "id": zone_id,
             "name": name or "Restricted Area",
             "points": valid_points,
-            "restricted": bool(zone.get("restricted", True)),
+            "restricted": parse_boolean(
+                zone.get("restricted", True)
+            ),
             "min_dwell_seconds": dwell_time
         })
 
@@ -92,17 +127,21 @@ def set_monitoring_zones(zones):
             if key[0] not in active_zone_ids:
                 del zone_history[key]
 
-    return [zone.copy() for zone in monitoring_zones]
+        return copy.deepcopy(monitoring_zones)
 
 
 def point_inside_polygon(point, polygon):
     if not isinstance(polygon, list) or len(polygon) < 3:
         return False
 
-    try:
-        x, y = float(point[0]), float(point[1])
-    except (TypeError, ValueError, IndexError):
+    if not isinstance(point, (list, tuple)) or len(point) != 2:
         return False
+
+    if not all(valid_number(value) for value in point):
+        return False
+
+    x = float(point[0])
+    y = float(point[1])
 
     inside = False
     previous = len(polygon) - 1
@@ -129,13 +168,12 @@ def point_inside_polygon(point, polygon):
 def analyse_zones(people, width, height):
     now = time.monotonic()
     events = []
-    active_keys = set()
 
-    try:
-        width = float(width)
-        height = float(height)
-    except (TypeError, ValueError):
+    if not valid_number(width) or not valid_number(height):
         return events
+
+    width = float(width)
+    height = float(height)
 
     if width <= 0 or height <= 0:
         return events
@@ -144,9 +182,7 @@ def analyse_zones(people, width, height):
         return events
 
     with zone_lock:
-        zones_snapshot = [
-            zone.copy() for zone in monitoring_zones
-        ]
+        zones_snapshot = copy.deepcopy(monitoring_zones)
 
     for person in people:
         if not isinstance(person, dict):
@@ -155,21 +191,29 @@ def analyse_zones(people, width, height):
         track_id = person.get("id")
         box = person.get("box")
 
-        if track_id is None or not isinstance(box, (list, tuple)):
+        if track_id is None:
             continue
 
-        if len(box) != 4:
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
             continue
 
-        try:
-            x1, y1, x2, y2 = map(float, box)
-        except (TypeError, ValueError):
+        if not all(valid_number(value) for value in box):
+            continue
+
+        x1, y1, x2, y2 = [
+            float(value) for value in box
+        ]
+
+        if x2 <= x1 or y2 <= y1:
             continue
 
         center_x = ((x1 + x2) / 2) / width
         center_y = ((y1 + y2) / 2) / height
 
-        if not (0 <= center_x <= 1 and 0 <= center_y <= 1):
+        if not (
+            0 <= center_x <= 1
+            and 0 <= center_y <= 1
+        ):
             continue
 
         center = (center_x, center_y)
@@ -181,8 +225,6 @@ def analyse_zones(people, width, height):
             zone_id = zone["id"]
             key = (zone_id, str(track_id))
 
-            active_keys.add(key)
-
             inside = point_inside_polygon(
                 center,
                 zone["points"]
@@ -193,9 +235,12 @@ def analyse_zones(people, width, height):
                     key,
                     {
                         "inside_since": None,
-                        "last_alert": 0
+                        "last_alert": 0,
+                        "last_seen": now
                     }
                 )
+
+                state["last_seen"] = now
 
                 if not inside:
                     state["inside_since"] = None
@@ -230,9 +275,13 @@ def analyse_zones(people, width, height):
                 "automatic_dispatch": False
             })
 
+    # Keep recent history briefly in case a tracked person
+    # disappears for a few frames and then reappears.
     with zone_lock:
         for key in list(zone_history):
-            if key not in active_keys:
+            state = zone_history[key]
+
+            if now - state["last_seen"] > PERSON_TIMEOUT:
                 del zone_history[key]
 
     return events
