@@ -1,57 +1,49 @@
-
 # SENTINEL AI MAX
 ### Intelligent Multi-Agency Emergency Response System
 
-🚨 AI-Powered CCTV Surveillance | Computer Vision | Smart Emergency Monitoring
+SENTINEL AI MAX is an AI-powered CCTV monitoring and emergency-response support system designed to identify potentially unsafe situations, monitor people and objects, assess scene risks, and support human-led incident management.
 
-SENTINEL AI MAX is a work-in-progress AI-powered CCTV surveillance project designed to support intelligent monitoring and emergency response.
+## Key Features
 
-The project aims to use computer vision, object detection, object tracking and context-aware event analysis to help identify situations that may require human attention.
+- **AI Object Detection:** Identifies people and other objects using YOLO.
+- **Object Tracking:** Tracks detected objects and assigns tracking IDs using ByteTrack.
+- **Behaviour Analysis:** Identifies possible fights, struggles, falls, and night-following patterns using heuristic analysis.
+- **Risk Assessment:** Evaluates event signals and assigns LOW, MEDIUM, HIGH, or CRITICAL priorities.
+- **Scene Context Engine:** Considers scene details such as location, lighting, crowd conditions, and event information.
+- **Live Camera Monitoring:** Supports webcam-based monitoring and frame analysis.
+- **Incident Management:** Stores incidents and supports review and dismissal workflows.
+- **Smart Alert Ranking:** Organises alerts based on risk information.
+- **Evidence Reports:** Provides incident-related evidence reports.
+- **Feedback Management:** Records human review decisions.
+- **Response Coordination:** Supports agency response workflows and review tracking.
+- **Camera Health Monitoring:** Displays camera monitoring status.
 
-## 🎯 Project Objectives
+## Technologies Used
 
-- Develop an AI-powered CCTV monitoring system.
-- Detect and track objects in camera footage.
-- Explore intelligent analysis of potentially important events.
-- Support emergency review by relevant response agencies.
-- Reduce unnecessary alerts through context-aware analysis.
-- Keep human verification involved in emergency decisions.
-
-## ✨ Current Features
-
-- YOLO26-based object detection.
-- Image-based object detection.
-- Live webcam monitoring.
-- Object tracking with tracking IDs.
-- FastAPI backend.
-- Initial risk assessment API.
-- Web-based monitoring dashboard.
-
-## 🛠️ Technology Stack
-
-| Technology | Purpose |
+| Component | Technology |
 |---|---|
-| Python | Backend development |
-| FastAPI | API and server |
-| YOLO26 | Object detection |
-| OpenCV | Image and video processing |
-| HTML | Dashboard structure |
-| CSS | Dashboard styling |
-| JavaScript | Frontend functionality |
+| Backend | Python, FastAPI |
+| Frontend | HTML, CSS, JavaScript |
+| AI Detection | Ultralytics YOLO |
+| Object Tracking | ByteTrack |
+| Pose Analysis | YOLO Pose |
+| Database | SQLite |
+| API Testing | Swagger UI |
 
-## 📁 Project Structure
+## Project Structure
 
 ```text
-SENTINEL-AI-MAX/
+SENTINEL_AI_MAX/
 │
 ├── backend/
 │   ├── main.py
-│   └── risk_engine.py
+│   ├── risk_engine.py
+│   └── ...
 │
 ├── frontend/
 │   ├── index.html
-│   ├── style.css
-│   └── script.js
+│   ├── script.js
+│   └── style.css
 │
 ├── detector.py
 ├── object_tracking.py
@@ -60,22 +52,61 @@ SENTINEL-AI-MAX/
 └── README.md
 ```
 
-## 🚀 Project Status
+## Installation and Setup
 
-**Currently under development.**
+1. Clone the repository:
 
-This project is being developed and improved continuously. Additional features, testing, model improvements and deployment are planned.
+```bash
+git clone https://github.com/ritika150506-cell/SENTINEL-AI-MAX.git
+```
 
-## 🔮 Future Enhancements
+2. Open the project folder:
 
-- Advanced event and behaviour analysis.
-- Improved context-aware alert assessment.
-- Camera health monitoring.
-- Multi-agency emergency response workflow.
-- Incident history and evidence management.
-- Human verification and feedback system.
-- Public web deployment.
+```bash
+cd SENTINEL-AI-MAX
+```
 
-## 📌 Disclaimer
+3. Install dependencies:
 
-This project is developed for educational and research purposes. It is a work in progress and should not be used as a replacement for professional security or emergency response systems.
+```bash
+pip install -r packages.txt
+```
+
+4. Start the FastAPI server:
+
+```bash
+python -m uvicorn backend.main:app --reload
+```
+
+5. Open the dashboard:
+
+```text
+http://127.0.0.1:8000
+```
+
+6. Open the API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+## Risk Assessment Levels
+
+| Priority | Meaning |
+|---|---|
+| LOW | No significant risk identified |
+| MEDIUM | Situation requires review |
+| HIGH | Potentially serious event |
+| CRITICAL | High-priority event requiring urgent human review |
+
+## Important Safety Note
+
+SENTINEL AI MAX is a decision-support prototype. AI-generated detections and behavioural signals are not proof of an incident. False positives may occur. All alerts require human verification. The system does not automatically dispatch emergency services.
+
+## Project Objective
+
+The objective is to demonstrate how computer vision, object tracking, behavioural analysis, risk assessment, and incident-management workflows can be combined into a unified emergency-response support platform.
+
+## Repository
+
+GitHub: https://github.com/ritika150506-cell/SENTINEL-AI-MAX
