@@ -1,8 +1,8 @@
 
 import time
-import math
 import threading
 import copy
+import math
 
 
 zone_lock = threading.RLock()
@@ -12,34 +12,18 @@ zone_history = {}
 
 DEFAULT_DWELL_TIME = 3
 ALERT_COOLDOWN = 30
-PERSON_TIMEOUT = 10
 
 
-def valid_number(value):
+def _valid_number(value):
     try:
         number = float(value)
-        return math.isfinite(number)
-    except (TypeError, ValueError):
-        return False
+        return math.isfinite(number), number
+    except (TypeError, ValueError, OverflowError):
+        return False, None
 
 
-def parse_boolean(value, default=True):
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-
-        if normalized in ("true", "1", "yes", "on"):
-            return True
-
-        if normalized in ("false", "0", "no", "off"):
-            return False
-
-    if isinstance(value, (int, float)) and value in (0, 1):
-        return bool(value)
-
-    return default
+def _copy_zones(zones):
+    return copy.deepcopy(zones)
 
 
 def set_monitoring_zones(zones):
@@ -66,11 +50,11 @@ def set_monitoring_zones(zones):
             if not isinstance(point, (list, tuple)) or len(point) != 2:
                 continue
 
-            if not all(valid_number(value) for value in point):
-                continue
+            valid_x, x = _valid_number(point[0])
+            valid_y, y = _valid_number(point[1])
 
-            x = float(point[0])
-            y = float(point[1])
+            if not valid_x or not valid_y:
+                continue
 
             if not (0 <= x <= 1 and 0 <= y <= 1):
                 continue
@@ -87,17 +71,11 @@ def set_monitoring_zones(zones):
         if not zone_id or zone_id in used_ids:
             continue
 
-        dwell_value = zone.get(
-            "min_dwell_seconds",
-            DEFAULT_DWELL_TIME
+        valid_dwell, dwell_time = _valid_number(
+            zone.get("min_dwell_seconds", DEFAULT_DWELL_TIME)
         )
 
-        if not valid_number(dwell_value):
-            dwell_time = DEFAULT_DWELL_TIME
-        else:
-            dwell_time = float(dwell_value)
-
-        if not 1 <= dwell_time <= 3600:
+        if not valid_dwell or not 1 <= dwell_time <= 3600:
             dwell_time = DEFAULT_DWELL_TIME
 
         name = str(
@@ -108,72 +86,118 @@ def set_monitoring_zones(zones):
             "id": zone_id,
             "name": name or "Restricted Area",
             "points": valid_points,
-            "restricted": parse_boolean(
-                zone.get("restricted", True)
-            ),
+            "restricted": bool(zone.get("restricted", True)),
             "min_dwell_seconds": dwell_time
         })
 
         used_ids.add(zone_id)
 
     with zone_lock:
-        monitoring_zones = validated_zones
-
-        active_zone_ids = {
-            zone["id"] for zone in validated_zones
+        old_zones = {
+            zone["id"]: zone
+            for zone in monitoring_zones
         }
 
+        new_zones = {
+            zone["id"]: zone
+            for zone in validated_zones
+        }
+
+        changed_ids = set()
+
+        for zone_id, new_zone in new_zones.items():
+            old_zone = old_zones.get(zone_id)
+
+            if old_zone != new_zone:
+                changed_ids.add(zone_id)
+
+        removed_ids = set(old_zones) - set(new_zones)
+
+        reset_ids = changed_ids | removed_ids
+
         for key in list(zone_history):
-            if key[0] not in active_zone_ids:
+            if key[0] in reset_ids:
                 del zone_history[key]
 
-        return copy.deepcopy(monitoring_zones)
+        monitoring_zones = _copy_zones(validated_zones)
+
+        return _copy_zones(monitoring_zones)
+
+
+def get_monitoring_zones():
+    with zone_lock:
+        return _copy_zones(monitoring_zones)
 
 
 def point_inside_polygon(point, polygon):
-    if not isinstance(polygon, list) or len(polygon) < 3:
+    if not isinstance(polygon, (list, tuple)) or len(polygon) < 3:
         return False
 
     if not isinstance(point, (list, tuple)) or len(point) != 2:
         return False
 
-    if not all(valid_number(value) for value in point):
+    valid_x, x = _valid_number(point[0])
+    valid_y, y = _valid_number(point[1])
+
+    if not valid_x or not valid_y:
         return False
 
-    x = float(point[0])
-    y = float(point[1])
+    try:
+        coordinates = []
 
-    inside = False
-    previous = len(polygon) - 1
+        for vertex in polygon:
+            if not isinstance(vertex, (list, tuple)) or len(vertex) != 2:
+                return False
 
-    for current in range(len(polygon)):
-        x1, y1 = polygon[current]
-        x2, y2 = polygon[previous]
+            valid_vx, vx = _valid_number(vertex[0])
+            valid_vy, vy = _valid_number(vertex[1])
 
-        if (
-            (y1 > y) != (y2 > y)
-            and x < (
-                (x2 - x1) * (y - y1)
-                / ((y2 - y1) or 0.000001)
-                + x1
+            if not valid_vx or not valid_vy:
+                return False
+
+            coordinates.append((vx, vy))
+
+        inside = False
+        count = len(coordinates)
+
+        for index in range(count):
+            x1, y1 = coordinates[index]
+            x2, y2 = coordinates[(index + 1) % count]
+
+            cross = (
+                (x - x1) * (y2 - y1)
+                - (y - y1) * (x2 - x1)
             )
-        ):
-            inside = not inside
 
-        previous = current
+            if abs(cross) < 1e-9:
+                if (
+                    min(x1, x2) - 1e-9 <= x <= max(x1, x2) + 1e-9
+                    and min(y1, y2) - 1e-9 <= y <= max(y1, y2) + 1e-9
+                ):
+                    return True
 
-    return inside
+            if (y1 > y) != (y2 > y):
+                intersection_x = (
+                    (x2 - x1) * (y - y1) / (y2 - y1) + x1
+                )
+
+                if x < intersection_x:
+                    inside = not inside
+
+        return inside
+
+    except (TypeError, ValueError, IndexError, ZeroDivisionError):
+        return False
 
 
 def analyse_zones(people, width, height):
-    now = time.monotonic()
     events = []
 
-    if not valid_number(width) or not valid_number(height):
-        return events
+    valid_width, width = _valid_number(width)
+    valid_height, height = _valid_number(height)
 
-    width = float(width)
-    height = float(height)
+    if not valid_width or not valid_height:
+        return events
 
     if width <= 0 or height <= 0:
         return events
@@ -181,70 +205,84 @@ def analyse_zones(people, width, height):
     if not isinstance(people, list):
         return events
 
+    now = time.monotonic()
+
     with zone_lock:
-        zones_snapshot = copy.deepcopy(monitoring_zones)
+        active_keys = set()
 
-    for person in people:
-        if not isinstance(person, dict):
-            continue
-
-        track_id = person.get("id")
-        box = person.get("box")
-
-        if track_id is None:
-            continue
-
-        if not isinstance(box, (list, tuple)) or len(box) != 4:
-            continue
-
-        if not all(valid_number(value) for value in box):
-            continue
-
-        x1, y1, x2, y2 = [
-            float(value) for value in box
-        ]
-
-        if x2 <= x1 or y2 <= y1:
-            continue
-
-        center_x = ((x1 + x2) / 2) / width
-        center_y = ((y1 + y2) / 2) / height
-
-        if not (
-            0 <= center_x <= 1
-            and 0 <= center_y <= 1
-        ):
-            continue
-
-        center = (center_x, center_y)
-
-        for zone in zones_snapshot:
-            if not zone["restricted"]:
+        for person in people:
+            if not isinstance(person, dict):
                 continue
 
-            zone_id = zone["id"]
-            key = (zone_id, str(track_id))
+            track_id = person.get("id")
+            box = person.get("box")
 
-            inside = point_inside_polygon(
-                center,
-                zone["points"]
-            )
+            if track_id is None:
+                continue
 
-            with zone_lock:
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+
+            coordinates = []
+
+            for value in box:
+                valid, number = _valid_number(value)
+
+                if not valid:
+                    coordinates = []
+                    break
+
+                coordinates.append(number)
+
+            if len(coordinates) != 4:
+                continue
+
+            x1, y1, x2, y2 = coordinates
+
+            if x2 <= x1 or y2 <= y1:
+                continue
+
+            center_x = ((x1 + x2) / 2) / width
+            center_y = ((y1 + y2) / 2) / height
+
+            if not (
+                0 <= center_x <= 1
+                and 0 <= center_y <= 1
+            ):
+                continue
+
+            center = (center_x, center_y)
+            person_id = str(track_id)
+
+            for zone in monitoring_zones:
+                if not zone["restricted"]:
+                    continue
+
+                zone_id = zone["id"]
+                key = (zone_id, person_id)
+
+                inside = point_inside_polygon(
+                    center,
+                    zone["points"]
+                )
+
+                if not inside:
+                    state = zone_history.get(key)
+
+                    if state is not None:
+                        state["inside_since"] = None
+
+                    continue
+
+                active_keys.add(key)
+
                 state = zone_history.setdefault(
                     key,
                     {
                         "inside_since": None,
-                        "last_alert": 0,
-                        "last_seen": now
+                        "last_alert": 0
                     }
                 )
-
-                state["last_seen"] = now
-
-                if not inside:
-                    state["inside_since"] = None
-                    continue
 
                 if state["inside_since"] is None:
                     state["inside_since"] = now
@@ -259,29 +297,24 @@ def analyse_zones(people, width, height):
 
                 state["last_alert"] = now
 
-            events.append({
-                "type": "restricted_zone_presence",
-                "confidence": 0.80,
-                "track_ids": [track_id],
-                "zone_id": zone_id,
-                "zone_name": zone["name"],
-                "duration_seconds": round(duration, 1),
-                "evidence": (
-                    f"Tracked person {track_id} remained inside "
-                    f"the restricted area '{zone['name']}' "
-                    f"for {duration:.1f} seconds."
-                ),
-                "human_review_required": True,
-                "automatic_dispatch": False
-            })
+                events.append({
+                    "type": "restricted_zone_presence",
+                    "confidence": 0.80,
+                    "track_ids": [track_id],
+                    "zone_id": zone_id,
+                    "zone_name": zone["name"],
+                    "duration_seconds": round(duration, 1),
+                    "evidence": (
+                        f"Tracked person {track_id} remained inside "
+                        f"the restricted area '{zone['name']}' "
+                        f"for {duration:.1f} seconds."
+                    ),
+                    "human_review_required": True,
+                    "automatic_dispatch": False
+                })
 
-    # Keep recent history briefly in case a tracked person
-    # disappears for a few frames and then reappears.
-    with zone_lock:
         for key in list(zone_history):
-            state = zone_history[key]
-
-            if now - state["last_seen"] > PERSON_TIMEOUT:
+            if key not in active_keys:
                 del zone_history[key]
 
     return events
