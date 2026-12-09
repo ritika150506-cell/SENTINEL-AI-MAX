@@ -32,6 +32,26 @@ EVENT_RULES = {
         "label": "Possible fall detected - needs review",
         "min_confidence": 0.45
     },
+    "possible_fight": {
+        "score": 75,
+        "label": "Possible physical fight - human review required",
+        "min_confidence": 0.50
+    },
+    "possible_struggle": {
+        "score": 75,
+        "label": "Possible struggle or forced movement - human review required",
+        "min_confidence": 0.50
+    },
+    "possible_night_following": {
+        "score": 55,
+        "label": "Possible following in low-light conditions",
+        "min_confidence": 0.50
+    },
+    "restricted_zone_presence": {
+        "score": 50,
+        "label": "Possible restricted-zone presence",
+        "min_confidence": 0.50
+    },
     "vehicle_collision": {
         "score": 80,
         "label": "Possible vehicle collision",

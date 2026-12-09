@@ -1,4 +1,11 @@
 
+// ============================================================
+// SENTINEL AI MAX - MAIN FRONTEND SCRIPT
+// ============================================================
+
+
+// GLOBAL STATE
+
 const webcam = document.getElementById("webcam");
 const cameraPlaceholder = document.getElementById("cameraPlaceholder");
 const liveIndicator = document.getElementById("liveIndicator");
@@ -21,10 +28,10 @@ let trackingInProgress = false;
 let trackingTimer = null;
 
 let incidents = [];
-let lastIncidentKey = "";
-let lastIncidentTime = 0;
 
-const behaviorIncidentTimes = {};
+const incidentCooldowns = new Map();
+const incidentRequestsInProgress = new Set();
+const behaviorIncidentTimes = new Map();
 
 
 // GENERAL HELPERS
@@ -66,6 +73,14 @@ async function apiRequest(url, options = {}) {
     return data;
 }
 
+function jsonOptions(method, body) {
+    return {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+    };
+}
+
 function showModuleMessage(id, message, color = "#94a3b8") {
     const element = getElement(id);
     if (!element) return;
@@ -85,11 +100,11 @@ function formatDate(value) {
 }
 
 
-// CAMERA HEALTH DISPLAY
+// CAMERA HEALTH
 
 let cameraHealthPanel = getElement("cameraHealthPanel");
 
-if (!cameraHealthPanel && cameraMessage && cameraMessage.parentElement) {
+if (!cameraHealthPanel && cameraMessage?.parentElement) {
     cameraHealthPanel = document.createElement("div");
     cameraHealthPanel.id = "cameraHealthPanel";
 
@@ -115,14 +130,14 @@ function renderCameraHealth(camera) {
 
     const status = String(camera.status || "UNKNOWN").toUpperCase();
 
-    const statusColors = {
+    const colors = {
         ONLINE: "#22c55e",
         NO_FRAME: "#facc15",
         ERROR: "#fb7185",
         OFFLINE: "#94a3b8"
     };
 
-    const color = statusColors[status] || "#94a3b8";
+    const color = colors[status] || "#94a3b8";
     const lastFrame = camera.seconds_since_last_frame;
 
     const lastFrameText = Number.isFinite(lastFrame)
@@ -168,7 +183,7 @@ updateCameraHealth();
 setInterval(updateCameraHealth, 3000);
 
 
-// CONTEXT ENGINE SETTINGS
+// SCENE CONTEXT ENGINE
 
 let contextPanel = getElement("contextPanel");
 
@@ -195,8 +210,8 @@ function createContextPanel() {
         </h3>
 
         <p style="margin:0 0 14px;color:#94a3b8">
-            Add information about the current surroundings to support
-            AI assessment and human review.
+            Add information about the surroundings to support AI assessment
+            and human review.
         </p>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
@@ -261,18 +276,14 @@ function createContextPanel() {
         <div id="contextAssessmentResult" style="margin-top:8px;white-space:pre-wrap"></div>
 
         <p style="margin:12px 0 0;color:#94a3b8;font-size:12px">
-            Context is supporting information only. It does not confirm an event
-            or automatically suppress alerts. Human verification is required.
+            Context is supporting information only. Human verification is required.
         </p>
     `;
 
-    if (cameraHealthPanel && cameraHealthPanel.parentElement) {
+    if (cameraHealthPanel?.parentElement) {
         cameraHealthPanel.insertAdjacentElement("afterend", contextPanel);
-    } else if (cameraMessage && cameraMessage.parentElement) {
-        cameraMessage.parentElement.insertBefore(
-            contextPanel,
-            cameraMessage
-        );
+    } else if (cameraMessage?.parentElement) {
+        cameraMessage.parentElement.insertBefore(contextPanel, cameraMessage);
     } else {
         document.body.prepend(contextPanel);
     }
@@ -326,15 +337,11 @@ function getContextFormData() {
 async function loadSceneContext() {
     try {
         const data = await apiRequest("/context");
-        const context = data.context || data.scene_context || data;
+        fillContextForm(data.context || data.scene_context || data);
 
-        fillContextForm(context);
         showContextMessage("Scene context loaded successfully.", "#22c55e");
     } catch (error) {
-        showContextMessage(
-            "Context service unavailable: " + error.message,
-            "#fb7185"
-        );
+        showContextMessage("Context service unavailable: " + error.message, "#fb7185");
     }
 }
 
@@ -344,11 +351,10 @@ if (saveContextButton) {
         showContextMessage("Saving scene context...");
 
         try {
-            const data = await apiRequest("/context", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(getContextFormData())
-            });
+            const data = await apiRequest(
+                "/context",
+                jsonOptions("POST", getContextFormData())
+            );
 
             fillContextForm(data.context || data.scene_context || data);
             showContextMessage("Scene context saved successfully.", "#22c55e");
@@ -393,15 +399,13 @@ if (assessContextButton) {
         showContextMessage("Assessing scene context...");
 
         try {
-            const data = await apiRequest("/context/assess", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ event_type: null })
-            });
+            const data = await apiRequest(
+                "/context/assess",
+                jsonOptions("POST", { event_type: null })
+            );
 
             if (contextAssessmentResult) {
-                contextAssessmentResult.textContent =
-                    JSON.stringify(data, null, 2);
+                contextAssessmentResult.textContent = JSON.stringify(data, null, 2);
             }
 
             showContextMessage(
@@ -423,10 +427,7 @@ loadSceneContext();
 
 function updateClock() {
     const clock = getElement("clock");
-
-    if (clock) {
-        clock.textContent = new Date().toLocaleTimeString();
-    }
+    if (clock) clock.textContent = new Date().toLocaleTimeString();
 }
 
 updateClock();
@@ -474,7 +475,7 @@ function showObjects(detections, container) {
 
     container.innerHTML = "";
 
-    if (!detections || detections.length === 0) {
+    if (!Array.isArray(detections) || detections.length === 0) {
         container.innerHTML =
             '<span class="object-item">No objects detected</span>';
         return;
@@ -494,7 +495,7 @@ function showObjects(detections, container) {
             : "";
 
         element.textContent =
-            `${item.class || item.class_name || "Object"} | ${item.confidence}%${trackingId}${behavior}`;
+            `${item.class || item.class_name || "Object"} | ${item.confidence ?? "N/A"}%${trackingId}${behavior}`;
 
         container.appendChild(element);
     });
@@ -502,10 +503,7 @@ function showObjects(detections, container) {
 
 function updateDetectionCount(count) {
     const element = getElement("detectionTotal");
-
-    if (element) {
-        element.textContent = String(count).padStart(2, "0");
-    }
+    if (element) element.textContent = String(count ?? 0).padStart(2, "0");
 }
 
 
@@ -559,18 +557,13 @@ function renderIncidents() {
         details.textContent = incident.description || "No description";
 
         const metadata = document.createElement("p");
-        const incidentTime = incident.time || formatDate(incident.created_at);
-
         metadata.textContent =
-            `${incident.priority || "NORMAL"} | ${incidentTime}`;
+            `${incident.priority || "NORMAL"} | ${incident.time || formatDate(incident.created_at)}`;
 
         const status = document.createElement("p");
         status.textContent = `Status: ${incident.status || "PENDING"}`;
 
-        card.appendChild(heading);
-        card.appendChild(details);
-        card.appendChild(metadata);
-        card.appendChild(status);
+        card.append(heading, details, metadata, status);
 
         if (incident.status === "PENDING") {
             const verifyButton = document.createElement("button");
@@ -578,18 +571,20 @@ function renderIncidents() {
             verifyButton.className = "incident-action";
 
             verifyButton.addEventListener("click", async function () {
-                try {
-                    await apiRequest(`/incidents/${incident.id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ status: "VERIFIED" })
-                    });
+                verifyButton.disabled = true;
 
-                    incident.status = "VERIFIED";
+                try {
+                    const updated = await apiRequest(
+                        `/incidents/${incident.id}`,
+                        jsonOptions("PATCH", { status: "VERIFIED" })
+                    );
+
+                    Object.assign(incident, updated);
                     renderIncidents();
                     refreshIncidentSelectors();
                 } catch (error) {
                     alert(error.message);
+                    verifyButton.disabled = false;
                 }
             });
 
@@ -598,6 +593,8 @@ function renderIncidents() {
             dismissButton.className = "incident-action";
 
             dismissButton.addEventListener("click", async function () {
+                dismissButton.disabled = true;
+
                 try {
                     await apiRequest(`/incidents/${incident.id}`, {
                         method: "DELETE"
@@ -611,11 +608,11 @@ function renderIncidents() {
                     refreshIncidentSelectors();
                 } catch (error) {
                     alert(error.message);
+                    dismissButton.disabled = false;
                 }
             });
 
-            card.appendChild(verifyButton);
-            card.appendChild(dismissButton);
+            card.append(verifyButton, dismissButton);
         }
 
         container.appendChild(card);
@@ -623,45 +620,50 @@ function renderIncidents() {
 }
 
 
-// SAVE INCIDENT TO DATABASE
+// SAVE INCIDENT WITH PER-EVENT DUPLICATE PROTECTION
 
 async function addIncident(title, description, priority, extra = {}) {
+    const eventType = extra.event_type || "review_required";
+    const trackIds = Array.isArray(extra.track_ids)
+        ? [...extra.track_ids].sort((a, b) => a - b)
+        : [];
+
+    const key = `${eventType}:${trackIds.join(",")}:${title}`;
     const now = Date.now();
-    const key = `${title}-${description}`;
 
-    if (
-        key === lastIncidentKey &&
-        now - lastIncidentTime < 30000
-    ) {
-        return;
-    }
+    const lastCreated = incidentCooldowns.get(key) || 0;
 
-    lastIncidentKey = key;
-    lastIncidentTime = now;
+    if (now - lastCreated < 30000) return null;
+    if (incidentRequestsInProgress.has(key)) return null;
+
+    incidentRequestsInProgress.add(key);
 
     const incidentData = {
         title,
         description,
         priority,
         status: "PENDING",
-        event_type: extra.event_type || "review_required",
+        event_type: eventType,
         confidence: extra.confidence ?? null,
-        track_ids: extra.track_ids || [],
+        track_ids: trackIds,
         evidence: extra.evidence || ""
     };
 
     try {
-        const savedIncident = await apiRequest("/incidents", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(incidentData)
-        });
+        const savedIncident = await apiRequest(
+            "/incidents",
+            jsonOptions("POST", incidentData)
+        );
+
+        incidentCooldowns.set(key, Date.now());
 
         incidents.unshift(savedIncident);
         incidents = incidents.slice(0, 100);
 
         renderIncidents();
         refreshIncidentSelectors();
+
+        return savedIncident;
     } catch (error) {
         console.error("Incident history error:", error);
 
@@ -669,6 +671,10 @@ async function addIncident(title, description, priority, extra = {}) {
             cameraMessage.textContent =
                 "Incident could not be saved: " + error.message;
         }
+
+        return null;
+    } finally {
+        incidentRequestsInProgress.delete(key);
     }
 }
 
@@ -678,28 +684,29 @@ async function addIncident(title, description, priority, extra = {}) {
 function addBehaviorReviewIncidents(events) {
     if (!Array.isArray(events)) return;
 
+    const labels = {
+        possible_fight: "Possible physical fight",
+        possible_following: "Possible following pattern",
+        possible_night_following: "Possible night-time following pattern",
+        possible_struggle: "Possible struggle / forced movement review",
+        possible_fall: "Possible fall detected - needs review",
+        restricted_zone_presence: "Restricted-zone presence detected"
+    };
+
     events.forEach(event => {
         if (!event || !event.type) return;
 
+        const trackIds = Array.isArray(event.track_ids)
+            ? [...event.track_ids].sort((a, b) => a - b)
+            : [];
+
+        const eventKey = `${event.type}-${trackIds.join("-")}`;
         const now = Date.now();
-        const eventKey =
-            `${event.type}-${(event.track_ids || []).join("-")}`;
+        const lastSeen = behaviorIncidentTimes.get(eventKey) || 0;
 
-        if (
-            behaviorIncidentTimes[eventKey] &&
-            now - behaviorIncidentTimes[eventKey] < 30000
-        ) {
-            return;
-        }
+        if (now - lastSeen < 30000) return;
 
-        behaviorIncidentTimes[eventKey] = now;
-
-        const labels = {
-            possible_fight: "Possible physical interaction",
-            possible_following: "Possible following pattern",
-            possible_struggle: "Possible struggle / forced movement review",
-            possible_fall: "Possible fall detected - needs review"
-        };
+        behaviorIncidentTimes.set(eventKey, now);
 
         const title = labels[event.type] || "Behaviour review required";
         const confidence = Number(event.confidence);
@@ -708,16 +715,15 @@ function addBehaviorReviewIncidents(events) {
             ? `Indicator confidence: ${(confidence * 100).toFixed(0)}%. `
             : "";
 
-        const tracks = Array.isArray(event.track_ids)
-            ? `Tracked IDs: ${event.track_ids.join(", ")}. `
+        const tracks = trackIds.length
+            ? `Tracked IDs: ${trackIds.join(", ")}. `
             : "";
 
         const evidence =
             event.evidence || "Temporal behaviour indicator received.";
 
         const priority =
-            event.type === "possible_struggle" ||
-            event.type === "possible_fight"
+            ["possible_struggle", "possible_fight"].includes(event.type)
                 ? "HIGH"
                 : "MEDIUM";
 
@@ -728,7 +734,7 @@ function addBehaviorReviewIncidents(events) {
             {
                 event_type: event.type,
                 confidence: Number.isFinite(confidence) ? confidence : null,
-                track_ids: event.track_ids || [],
+                track_ids: trackIds,
                 evidence: event.evidence || ""
             }
         );
@@ -746,16 +752,21 @@ if (clearIncidentsButton) {
             return;
         }
 
+        clearIncidentsButton.disabled = true;
+
         try {
-            await apiRequest("/incidents", {
-                method: "DELETE"
-            });
+            await apiRequest("/incidents", { method: "DELETE" });
 
             incidents = [];
+            incidentCooldowns.clear();
+            behaviorIncidentTimes.clear();
+
             renderIncidents();
             refreshIncidentSelectors();
         } catch (error) {
             alert(error.message);
+        } finally {
+            clearIncidentsButton.disabled = false;
         }
     });
 }
@@ -771,26 +782,26 @@ async function updateRiskAssessment(detections = [], eventSignals = []) {
     const reasonElement = getElement("riskReason");
 
     try {
-        const data = await apiRequest("/risk-assessment", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                detections,
-                event_signals: Array.isArray(eventSignals) ? eventSignals : []
+        const safeDetections = Array.isArray(detections) ? detections : [];
+        const safeEvents = Array.isArray(eventSignals) ? eventSignals : [];
+
+        const data = await apiRequest(
+            "/risk-assessment",
+            jsonOptions("POST", {
+                detections: safeDetections,
+                event_signals: safeEvents
             })
-        });
+        );
 
-        if (priorityElement) {
-            priorityElement.textContent = data.review_priority || "LOW";
-        }
+        const priority = data.review_priority || "LOW";
+        const score = Number(data.risk_score ?? 0);
 
-        if (scoreElement) {
-            scoreElement.textContent = `${data.risk_score ?? 0} / 100`;
-        }
+        if (priorityElement) priorityElement.textContent = priority;
+        if (scoreElement) scoreElement.textContent = `${score} / 100`;
 
         if (objectElement) {
             objectElement.textContent =
-                data.detected_objects ?? detections.length;
+                data.detected_objects ?? safeDetections.length;
         }
 
         if (reviewElement) {
@@ -798,39 +809,46 @@ async function updateRiskAssessment(detections = [], eventSignals = []) {
                 data.human_review_required ? "REQUIRED" : "NOT REQUIRED";
         }
 
-        const reasons = Array.isArray(data.reasons)
-            ? data.reasons.join(" | ")
-            : "No additional information available.";
-
-        if (reasonElement) reasonElement.textContent = reasons;
-
-        const priority = data.review_priority || "LOW";
+        if (reasonElement) {
+            reasonElement.textContent = Array.isArray(data.reasons)
+                ? data.reasons.join(" | ")
+                : "No additional information available.";
+        }
 
         if (priorityElement) {
-            if (priority === "CRITICAL") {
-                priorityElement.style.color = "#ff4d6d";
-            } else if (priority === "HIGH") {
-                priorityElement.style.color = "#ff9f43";
-            } else if (priority === "MEDIUM") {
-                priorityElement.style.color = "#facc15";
-            } else {
-                priorityElement.style.color = "#22d3ee";
-            }
+            const colors = {
+                CRITICAL: "#ff4d6d",
+                HIGH: "#ff9f43",
+                MEDIUM: "#facc15",
+                LOW: "#22d3ee"
+            };
+
+            priorityElement.style.color = colors[priority] || "#22d3ee";
         }
 
+        // A separate cooldown prevents repeated risk incidents
+        // during continuous tracking.
         if (priority === "HIGH" || priority === "CRITICAL") {
-            addIncident(
+            await addIncident(
                 "AI Review Required",
-                `Risk assessment returned ${priority}. Please verify the footage.`,
+                `Risk assessment returned ${priority} with a score of ${score}/100. Please verify the footage.`,
                 priority,
-                { event_type: "risk_assessment" }
+                {
+                    event_type: "risk_assessment",
+                    evidence: (data.reasons || []).join("; ")
+                }
             );
         }
+
+        return data;
     } catch (error) {
         if (priorityElement) priorityElement.textContent = "UNAVAILABLE";
         if (scoreElement) scoreElement.textContent = "--";
+        if (objectElement) objectElement.textContent = "--";
         if (reviewElement) reviewElement.textContent = "--";
         if (reasonElement) reasonElement.textContent = error.message;
+
+        return null;
     }
 }
 
@@ -850,7 +868,6 @@ async function captureWebcamFrame(quality = 0.92) {
 
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
-
     context.drawImage(webcam, 0, 0, canvas.width, canvas.height);
 
     const blob = await new Promise(resolve => {
@@ -867,6 +884,16 @@ async function captureWebcamFrame(quality = 0.92) {
 
 if (startCamera) {
     startCamera.addEventListener("click", async function () {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            if (cameraMessage) {
+                cameraMessage.textContent =
+                    "Camera access is unavailable. Use localhost or HTTPS.";
+            }
+            return;
+        }
+
+        startCamera.disabled = true;
+
         try {
             if (cameraMessage) {
                 cameraMessage.textContent = "Connecting to webcam...";
@@ -881,13 +908,14 @@ if (startCamera) {
                 audio: false
             });
 
-            webcam.srcObject = cameraStream;
-            await webcam.play();
+            if (webcam) {
+                webcam.srcObject = cameraStream;
+                await webcam.play();
+            }
 
             if (cameraPlaceholder) cameraPlaceholder.hidden = true;
             if (liveIndicator) liveIndicator.hidden = false;
 
-            startCamera.disabled = true;
             if (stopCamera) stopCamera.disabled = false;
             if (analyseCamera) analyseCamera.disabled = false;
             if (startTracking) startTracking.disabled = false;
@@ -900,6 +928,9 @@ if (startCamera) {
 
             updateCameraHealth();
         } catch (error) {
+            cameraStream = null;
+            startCamera.disabled = false;
+
             if (cameraMessage) {
                 cameraMessage.textContent = "Camera error: " + error.message;
             }
@@ -918,13 +949,16 @@ function stopTrackingSession() {
         trackingTimer = null;
     }
 
-    trackingInProgress = false;
-
     if (trackingOverlay && trackingContext) {
-        trackingOverlay.width = 1;
-        trackingOverlay.height = 1;
-        trackingContext.clearRect(0, 0, 1, 1);
+        trackingContext.clearRect(
+            0,
+            0,
+            trackingOverlay.width,
+            trackingOverlay.height
+        );
     }
+
+    trackingInProgress = false;
 
     if (startTracking) startTracking.disabled = !cameraStream;
     if (stopTracking) stopTracking.disabled = true;
@@ -968,18 +1002,22 @@ if (stopCamera) {
 }
 
 
-// ANALYSE SINGLE CAMERA FRAME
+// SINGLE CAMERA FRAME ANALYSIS
 
 if (analyseCamera) {
     analyseCamera.addEventListener("click", async function () {
         if (!cameraStream || !webcam?.videoWidth) {
-            if (cameraMessage) cameraMessage.textContent = "Start the webcam first.";
+            if (cameraMessage) {
+                cameraMessage.textContent = "Start the webcam first.";
+            }
             return;
         }
 
         analyseCamera.disabled = true;
 
-        if (cameraMessage) cameraMessage.textContent = "Analysing camera frame...";
+        if (cameraMessage) {
+            cameraMessage.textContent = "Analysing camera frame...";
+        }
 
         try {
             const blob = await captureWebcamFrame(0.95);
@@ -1029,7 +1067,7 @@ const detectButton = getElement("detectButton");
 
 if (detectButton && imageInput) {
     detectButton.addEventListener("click", async function () {
-        const file = imageInput.files[0];
+        const file = imageInput.files?.[0];
 
         if (!file) {
             setText("uploadMessage", "Please select an image first.");
@@ -1058,7 +1096,7 @@ if (detectButton && imageInput) {
 
             const resultImage = getElement("resultImage");
 
-            if (resultImage) {
+            if (resultImage && data.image_url) {
                 resultImage.src = data.image_url + "?t=" + Date.now();
             }
 
@@ -1090,7 +1128,9 @@ if (detectButton && imageInput) {
 if (startTracking) {
     startTracking.addEventListener("click", async function () {
         if (!cameraStream) {
-            if (cameraMessage) cameraMessage.textContent = "Start the webcam first.";
+            if (cameraMessage) {
+                cameraMessage.textContent = "Start the webcam first.";
+            }
             return;
         }
 
@@ -1103,14 +1143,19 @@ if (startTracking) {
         setText("trackingStatus", "ON");
         setText("trackingStatusText", "ON");
 
-        if (cameraMessage) cameraMessage.textContent = "Starting AI tracking...";
+        if (cameraMessage) {
+            cameraMessage.textContent = "Starting AI tracking...";
+        }
 
         try {
             await apiRequest("/track-reset", { method: "POST" });
+
+            runTracking.lastRiskUpdate = 0;
             runTracking();
         } catch (error) {
             if (cameraMessage) {
-                cameraMessage.textContent = "Could not start tracking: " + error.message;
+                cameraMessage.textContent =
+                    "Could not start tracking: " + error.message;
             }
 
             stopTrackingSession();
@@ -1125,7 +1170,9 @@ if (stopTracking) {
     stopTracking.addEventListener("click", function () {
         stopTrackingSession();
 
-        if (cameraMessage) cameraMessage.textContent = "AI tracking stopped.";
+        if (cameraMessage) {
+            cameraMessage.textContent = "AI tracking stopped.";
+        }
     });
 }
 
@@ -1192,13 +1239,13 @@ async function runTracking() {
 }
 
 
-// DRAW TRACKING BOXES AND BEHAVIOUR
+// DRAW TRACKING BOXES
 
 function drawTrackingBoxes(data) {
     if (!trackingOverlay || !trackingContext) return;
 
-    const width = data.width;
-    const height = data.height;
+    const width = Number(data.width);
+    const height = Number(data.height);
 
     if (!width || !height) return;
 
@@ -1211,15 +1258,17 @@ function drawTrackingBoxes(data) {
     trackingContext.font = `bold ${Math.max(14, width / 55)}px Arial`;
 
     (data.detections || []).forEach(item => {
+        if (!Array.isArray(item.box) || item.box.length !== 4) return;
+
         const [x1, y1, x2, y2] = item.box;
 
         const behavior = item.behavior
-            ? ` | ${item.behavior.status}`
+            ? ` | ${item.behavior.status || ""}`
             : "";
 
-        const label = item.id === null
-            ? `${item.class} | ${item.confidence}%${behavior}`
-            : `${item.class} | ${item.confidence}% | ID ${item.id}${behavior}`;
+        const label = item.id === null || item.id === undefined
+            ? `${item.class || "Object"} | ${item.confidence ?? ""}%${behavior}`
+            : `${item.class || "Object"} | ${item.confidence ?? ""}% | ID ${item.id}${behavior}`;
 
         trackingContext.strokeStyle = "#22d3ee";
         trackingContext.fillStyle = "#22d3ee";
@@ -1241,7 +1290,7 @@ function drawTrackingBoxes(data) {
 }
 
 
-// LOAD SAVED INCIDENT HISTORY
+// LOAD INCIDENT HISTORY
 
 async function loadIncidents() {
     try {
@@ -1258,7 +1307,7 @@ async function loadIncidents() {
 }
 
 
-// NEW MODULE: INCIDENT SELECTORS
+// INCIDENT SELECTORS
 
 function refreshIncidentSelectors() {
     const selectorIds = [
@@ -1269,42 +1318,48 @@ function refreshIncidentSelectors() {
 
     selectorIds.forEach(id => {
         const element = getElement(id);
-        if (!element) return;
+        if (!element || element.tagName !== "SELECT") return;
 
         const currentValue = element.value;
 
-        if (element.tagName === "SELECT") {
-            element.innerHTML =
-                '<option value="">Select an incident</option>';
+        element.innerHTML =
+            '<option value="">Select an incident</option>';
 
-            incidents.forEach(incident => {
-                const option = document.createElement("option");
-                option.value = incident.id;
-                option.textContent =
-                    `#${incident.id} - ${incident.title || "Incident"}`;
+        incidents.forEach(incident => {
+            const option = document.createElement("option");
 
-                element.appendChild(option);
-            });
+            option.value = incident.id;
+            option.textContent =
+                `#${incident.id} - ${incident.title || "Incident"}`;
 
-            if (currentValue) element.value = currentValue;
-        }
+            element.appendChild(option);
+        });
+
+        if (currentValue) element.value = currentValue;
     });
 }
 
 
-// NEW MODULE: SMART ALERT RANKING
+// SMART ALERT RANKING
 
 const rankAlertButton = getElement("rankAlertButton");
 
 if (rankAlertButton) {
     rankAlertButton.addEventListener("click", async function () {
         rankAlertButton.disabled = true;
-        setHTML("rankingResult", "Calculating alert priority...");
+        setText("rankingResult", "Calculating alert priority...");
 
         try {
-            const eventType = getElement("rankingEventType")?.value || "review_required";
-            const confidence = Number(getElement("rankingConfidence")?.value || 0);
-            const riskScore = Number(getElement("rankingRiskScore")?.value || 0);
+            const eventType =
+                getElement("rankingEventType")?.value || "review_required";
+
+            const confidence = Number(
+                getElement("rankingConfidence")?.value || 0
+            );
+
+            const riskScore = Number(
+                getElement("rankingRiskScore")?.value || 0
+            );
 
             if (
                 !Number.isFinite(confidence) ||
@@ -1313,21 +1368,16 @@ if (rankAlertButton) {
                 throw new Error("Enter valid confidence and risk score values.");
             }
 
-            const data = await apiRequest("/alerts/rank", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+            const data = await apiRequest(
+                "/alerts/rank",
+                jsonOptions("POST", {
                     event_type: eventType,
                     confidence,
                     risk_score: riskScore
                 })
-            });
+            );
 
-            const result = getElement("rankingResult");
-
-            if (result) {
-                result.textContent = JSON.stringify(data, null, 2);
-            }
+            setText("rankingResult", JSON.stringify(data, null, 2));
         } catch (error) {
             setText("rankingResult", "Ranking failed: " + error.message);
         } finally {
@@ -1337,29 +1387,29 @@ if (rankAlertButton) {
 }
 
 
-// NEW MODULE: RETROSPECTIVE ANALYSIS
+// RETROSPECTIVE ANALYSIS
 
 const runRetrospectiveButton = getElement("runRetrospectiveButton");
 
 async function loadRetrospective() {
-    const button = runRetrospectiveButton;
-
-    if (button) button.disabled = true;
+    if (runRetrospectiveButton) {
+        runRetrospectiveButton.disabled = true;
+    }
 
     setText("retrospectiveResult", "Analysing incident history...");
 
     try {
         const data = await apiRequest("/retrospective");
-
-        const result = getElement("retrospectiveResult");
-
-        if (result) {
-            result.textContent = JSON.stringify(data, null, 2);
-        }
+        setText("retrospectiveResult", JSON.stringify(data, null, 2));
     } catch (error) {
-        setText("retrospectiveResult", "Retrospective analysis failed: " + error.message);
+        setText(
+            "retrospectiveResult",
+            "Retrospective analysis failed: " + error.message
+        );
     } finally {
-        if (button) button.disabled = false;
+        if (runRetrospectiveButton) {
+            runRetrospectiveButton.disabled = false;
+        }
     }
 }
 
@@ -1368,7 +1418,7 @@ if (runRetrospectiveButton) {
 }
 
 
-// NEW MODULE: FEEDBACK LEARNING
+// FEEDBACK LEARNING
 
 const submitFeedbackButton = getElement("submitFeedbackButton");
 const loadFeedbackButton = getElement("loadFeedbackButton");
@@ -1379,7 +1429,9 @@ if (submitFeedbackButton) {
         submitFeedbackButton.disabled = true;
 
         try {
-            const incidentId = getElement("feedbackIncidentId")?.value.trim();
+            const incidentId =
+                getElement("feedbackIncidentId")?.value.trim();
+
             const decision = getElement("feedbackDecision")?.value;
             const notes = getElement("feedbackNotes")?.value.trim() || "";
 
@@ -1391,15 +1443,14 @@ if (submitFeedbackButton) {
                 throw new Error("Select a feedback decision.");
             }
 
-            const data = await apiRequest("/feedback", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+            const data = await apiRequest(
+                "/feedback",
+                jsonOptions("POST", {
                     incident_id: Number(incidentId),
                     decision,
                     notes
                 })
-            });
+            );
 
             showModuleMessage(
                 "feedbackMessage",
@@ -1407,7 +1458,8 @@ if (submitFeedbackButton) {
                 "#22c55e"
             );
 
-            getElement("feedbackNotes").value = "";
+            const notesElement = getElement("feedbackNotes");
+            if (notesElement) notesElement.value = "";
 
             await loadFeedback();
             await loadFeedbackSummary();
@@ -1453,11 +1505,11 @@ async function loadFeedback() {
             details.textContent = record.notes || "No notes provided.";
 
             const date = document.createElement("small");
-            date.textContent = formatDate(record.created_at || record.timestamp);
+            date.textContent = formatDate(
+                record.created_at || record.timestamp
+            );
 
-            card.appendChild(heading);
-            card.appendChild(details);
-            card.appendChild(date);
+            card.append(heading, details, date);
             list.appendChild(card);
         });
     } catch (error) {
@@ -1468,14 +1520,12 @@ async function loadFeedback() {
 async function loadFeedbackSummary() {
     try {
         const data = await apiRequest("/feedback/summary");
-
-        const summary = getElement("feedbackSummary");
-
-        if (summary) {
-            summary.textContent = JSON.stringify(data, null, 2);
-        }
+        setText("feedbackSummary", JSON.stringify(data, null, 2));
     } catch (error) {
-        setText("feedbackSummary", "Could not load summary: " + error.message);
+        setText(
+            "feedbackSummary",
+            "Could not load summary: " + error.message
+        );
     }
 }
 
@@ -1488,7 +1538,7 @@ if (feedbackSummaryButton) {
 }
 
 
-// NEW MODULE: EVIDENCE REPORT
+// EVIDENCE REPORT
 
 const generateEvidenceButton = getElement("generateEvidenceButton");
 
@@ -1498,7 +1548,8 @@ if (generateEvidenceButton) {
         setText("evidenceResult", "Generating evidence report...");
 
         try {
-            const incidentId = getElement("evidenceIncidentId")?.value.trim();
+            const incidentId =
+                getElement("evidenceIncidentId")?.value.trim();
 
             if (!incidentId) {
                 throw new Error("Enter or select an incident ID.");
@@ -1508,13 +1559,12 @@ if (generateEvidenceButton) {
                 `/incidents/${encodeURIComponent(incidentId)}/evidence-report`
             );
 
-            const result = getElement("evidenceResult");
-
-            if (result) {
-                result.textContent = JSON.stringify(data, null, 2);
-            }
+            setText("evidenceResult", JSON.stringify(data, null, 2));
         } catch (error) {
-            setText("evidenceResult", "Evidence report failed: " + error.message);
+            setText(
+                "evidenceResult",
+                "Evidence report failed: " + error.message
+            );
         } finally {
             generateEvidenceButton.disabled = false;
         }
@@ -1522,7 +1572,7 @@ if (generateEvidenceButton) {
 }
 
 
-// NEW MODULE: MANUAL RESPONSE WORKFLOW
+// MANUAL MULTI-AGENCY RESPONSE WORKFLOW
 
 const createResponseButton = getElement("createResponseButton");
 const loadResponsesButton = getElement("loadResponsesButton");
@@ -1560,12 +1610,11 @@ async function loadResponses() {
             notes.textContent = record.notes || "No additional notes.";
 
             const date = document.createElement("small");
-            date.textContent = formatDate(record.created_at || record.timestamp);
+            date.textContent = formatDate(
+                record.created_at || record.timestamp
+            );
 
-            card.appendChild(heading);
-            card.appendChild(status);
-            card.appendChild(notes);
-            card.appendChild(date);
+            card.append(heading, status, notes, date);
 
             if (
                 record.status === "PENDING_REVIEW" &&
@@ -1582,7 +1631,8 @@ async function loadResponses() {
 
                     if (!decision) return;
 
-                    const normalizedDecision = decision.trim().toUpperCase();
+                    const normalizedDecision =
+                        decision.trim().toUpperCase();
 
                     if (!["APPROVED", "REJECTED"].includes(normalizedDecision)) {
                         alert("Please enter APPROVED or REJECTED.");
@@ -1598,16 +1648,17 @@ async function loadResponses() {
 
                     const reviewNotes = prompt("Enter review notes:") || "";
 
+                    reviewButton.disabled = true;
+
                     try {
-                        await apiRequest(`/responses/${record.id}/review`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
+                        await apiRequest(
+                            `/responses/${record.id}/review`,
+                            jsonOptions("POST", {
                                 decision: normalizedDecision,
                                 reviewer: reviewer.trim(),
                                 notes: reviewNotes
                             })
-                        });
+                        );
 
                         showModuleMessage(
                             "responseMessage",
@@ -1618,6 +1669,7 @@ async function loadResponses() {
                         await loadResponses();
                     } catch (error) {
                         alert("Review failed: " + error.message);
+                        reviewButton.disabled = false;
                     }
                 });
 
@@ -1637,10 +1689,13 @@ async function loadResponses() {
                         return;
                     }
 
+                    completeButton.disabled = true;
+
                     try {
-                        await apiRequest(`/responses/${record.id}/complete`, {
-                            method: "POST"
-                        });
+                        await apiRequest(
+                            `/responses/${record.id}/complete`,
+                            { method: "POST" }
+                        );
 
                         showModuleMessage(
                             "responseMessage",
@@ -1651,6 +1706,7 @@ async function loadResponses() {
                         await loadResponses();
                     } catch (error) {
                         alert("Could not complete response: " + error.message);
+                        completeButton.disabled = false;
                     }
                 });
 
@@ -1660,7 +1716,10 @@ async function loadResponses() {
             list.appendChild(card);
         });
     } catch (error) {
-        setText("responseList", "Could not load responses: " + error.message);
+        setText(
+            "responseList",
+            "Could not load responses: " + error.message
+        );
     }
 }
 
@@ -1669,7 +1728,9 @@ if (createResponseButton) {
         createResponseButton.disabled = true;
 
         try {
-            const incidentId = getElement("responseIncidentId")?.value.trim();
+            const incidentId =
+                getElement("responseIncidentId")?.value.trim();
+
             const agency = getElement("responseAgency")?.value;
             const notes = getElement("responseNotes")?.value.trim() || "";
 
@@ -1681,15 +1742,14 @@ if (createResponseButton) {
                 throw new Error("Select an agency.");
             }
 
-            const data = await apiRequest("/responses", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+            const data = await apiRequest(
+                "/responses",
+                jsonOptions("POST", {
                     incident_id: Number(incidentId),
                     agency,
                     notes
                 })
-            });
+            );
 
             showModuleMessage(
                 "responseMessage",
@@ -1697,7 +1757,8 @@ if (createResponseButton) {
                 "#22c55e"
             );
 
-            getElement("responseNotes").value = "";
+            const notesElement = getElement("responseNotes");
+            if (notesElement) notesElement.value = "";
 
             await loadResponses();
         } catch (error) {
