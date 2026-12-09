@@ -6,6 +6,7 @@ PRIORITY_LEVELS = {
     "CRITICAL": 3
 }
 
+
 EVENT_RULES = {
     "fire": {
         "score": 90,
@@ -61,45 +62,82 @@ EVENT_RULES = {
 
 
 def get_priority(score):
+    try:
+        score = float(score)
+    except (TypeError, ValueError):
+        score = 0
+
     if score >= 85:
         return "CRITICAL"
+
     elif score >= 65:
         return "HIGH"
+
     elif score >= 40:
         return "MEDIUM"
-    else:
-        return "LOW"
+
+    return "LOW"
 
 
 def assess_scene(detections=None, event_signals=None):
-    detections = detections or []
-    event_signals = event_signals or []
+    if not isinstance(detections, list):
+        detections = []
+
+    if not isinstance(event_signals, list):
+        event_signals = []
 
     score = 0
     reasons = []
+    accepted_events = []
+    ignored_events = []
 
     for signal in event_signals:
+
         if not isinstance(signal, dict):
+            ignored_events.append("Invalid event signal")
             continue
 
         event_type = signal.get("type")
-        confidence = signal.get("confidence", 0)
+
+        if not isinstance(event_type, str):
+            ignored_events.append("Missing event type")
+            continue
+
+        event_type = event_type.strip().lower()
+
+        if event_type not in EVENT_RULES:
+            ignored_events.append(
+                f"Unrecognized event type: {event_type[:100]}"
+            )
+            continue
 
         try:
-            confidence = float(confidence)
+            confidence = float(signal.get("confidence", 0))
         except (TypeError, ValueError):
+            ignored_events.append(
+                f"Invalid confidence for {event_type}"
+            )
             continue
 
         if not 0 <= confidence <= 1:
-            continue
-
-        if event_type not in EVENT_RULES:
+            ignored_events.append(
+                f"Out-of-range confidence for {event_type}"
+            )
             continue
 
         rule = EVENT_RULES[event_type]
 
         if confidence < rule["min_confidence"]:
+            ignored_events.append(
+                f"{event_type} did not meet its confidence threshold"
+            )
             continue
+
+        accepted_events.append({
+            "event_type": event_type,
+            "confidence": round(confidence, 3),
+            "event_score": rule["score"]
+        })
 
         score = max(score, rule["score"])
 
@@ -108,11 +146,12 @@ def assess_scene(detections=None, event_signals=None):
             f'({confidence * 100:.1f}% confidence)'
         )
 
+    score = min(100, max(0, score))
     priority = get_priority(score)
 
     if not reasons:
         reasons.append(
-            "No validated emergency event signal received. "
+            "No event signal met the configured assessment threshold. "
             "Ordinary object detections are not evidence of danger."
         )
 
@@ -121,6 +160,12 @@ def assess_scene(detections=None, event_signals=None):
         "risk_score": score,
         "reasons": reasons,
         "detected_objects": len(detections),
+        "accepted_events": accepted_events,
+        "ignored_events": ignored_events,
         "human_review_required": priority != "LOW",
-        "automatic_dispatch": False
+        "automatic_dispatch": False,
+        "message": (
+            "This is an automated risk indicator, not confirmation "
+            "of an emergency. Human verification is required."
+        )
     }
