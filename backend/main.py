@@ -74,9 +74,12 @@ def incident_to_dict(row):
     except (TypeError, ValueError):
         item["track_ids"] = []
 
-    item["time"] = datetime.fromisoformat(
-        item["created_at"]
-    ).astimezone().strftime("%H:%M:%S")
+    try:
+        item["time"] = datetime.fromisoformat(
+            item["created_at"]
+        ).astimezone().strftime("%H:%M:%S")
+    except (TypeError, ValueError):
+        item["time"] = "Unknown"
 
     return item
 
@@ -93,7 +96,7 @@ def health():
     return {
         "status": "ONLINE",
         "system": "SENTINEL AI MAX",
-        "timestamp": datetime.now().isoformat()
+        "timestamp": datetime.now().astimezone().isoformat()
     }
 
 
@@ -103,19 +106,20 @@ def system_status():
         "system": "SENTINEL AI MAX",
         "backend": "ONLINE",
         "frontend": "CONNECTED",
-        "ai_vision": "YOLO26",
-        "object_tracking": "BYTETRACK",
-        "risk_assessment": "CONNECTED",
+        "ai_vision": "YOLO26 CONFIGURED",
+        "object_tracking": "BYTETRACK CONFIGURED",
+        "risk_assessment": "AVAILABLE",
         "incident_history": "SQLITE CONNECTED",
-        "restricted_zones": "CONNECTED",
-        "camera_health": "CONNECTED",
-        "context_engine": "CONNECTED",
-        "alert_ranking": "CONNECTED",
-        "retrospective_analysis": "CONNECTED",
-        "feedback_learning": "CONNECTED",
-        "evidence_reports": "CONNECTED",
-        "response_workflow": "CONNECTED",
-        "emergency_response": "MANUAL CONFIRMATION REQUIRED"
+        "restricted_zones": "AVAILABLE",
+        "camera_health": "AVAILABLE",
+        "context_engine": "AVAILABLE",
+        "alert_ranking": "AVAILABLE",
+        "retrospective_analysis": "AVAILABLE",
+        "feedback_learning": "AVAILABLE",
+        "evidence_reports": "AVAILABLE",
+        "response_workflow": "AVAILABLE",
+        "emergency_response": "MANUAL CONFIRMATION REQUIRED",
+        "safety_notice": "AI indicators require human verification."
     }
 
 
@@ -141,7 +145,7 @@ def camera_health():
 
 
 @app.post("/camera-health/reset")
-def reset_camera_health():
+def reset_camera_health_endpoint():
     try:
         from backend.camera_health import reset_camera_health
 
@@ -166,11 +170,11 @@ def reset_camera_health():
 @app.get("/zones")
 def get_zones():
     try:
-        from backend.zone_analysis import monitoring_zones
+        from backend.zone_analysis import get_monitoring_zones
 
         return {
             "status": "success",
-            "zones": monitoring_zones
+            "zones": get_monitoring_zones()
         }
 
     except Exception as error:
@@ -195,16 +199,22 @@ def configure_zones(payload: dict = Body(...)):
                 detail="Zones must be a list."
             )
 
-        set_monitoring_zones(zones)
+        validated_zones = set_monitoring_zones(zones)
 
         return {
             "status": "success",
             "message": "Monitoring zones updated.",
-            "zones": zones
+            "zones": validated_zones
         }
 
     except HTTPException:
         raise
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
     except Exception as error:
         print("Zone configuration error:", error)
@@ -944,7 +954,10 @@ async def detect(file: UploadFile = File(...)):
         }
 
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
     except Exception as error:
         print("Detection error:", error)
@@ -987,10 +1000,7 @@ async def track_camera_frame(file: UploadFile = File(...)):
 
     try:
         from backend.detector import track_frame
-        from backend.camera_health import (
-            record_camera_frame,
-            record_camera_error
-        )
+        from backend.camera_health import record_camera_frame
 
         frame_array = np.frombuffer(image_bytes, dtype=np.uint8)
         frame = cv2.imdecode(frame_array, cv2.IMREAD_COLOR)
@@ -1013,7 +1023,10 @@ async def track_camera_frame(file: UploadFile = File(...)):
         except Exception:
             pass
 
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
     except Exception as error:
         try:
